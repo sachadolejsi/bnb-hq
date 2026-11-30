@@ -16,9 +16,9 @@ Business app for B&B CO., a lawn and property services business in Toronto. The 
 - Libraries come from CDNs: jsPDF from cdnjs (invoice and quote PDFs), Firebase 10.12.2 from gstatic, Google Fonts.
 
 ## Data model (Firestore, under `businesses/bnb/`)
-- `clients/{id}`: name, address, phone, email, frequency (weekly | biweekly | monthly | oncall | none), mowPrice, frontPrice, mowMinutes, pay (each | monthend | plan), bwGroup (A | B), route, active, notes, nextPrice, importedMows, importedMowRevenue
+- `clients/{id}`: name, address, phone, email, frequency (weekly | biweekly | monthly | oncall | none), mowPrice, frontPrice, mowMinutes, pay (each | monthend | plan), bwGroup (A | B), route, active, notes, nextPrice, importedMows, importedMowRevenue, day, exceptions (see Schedule below)
 - `weeks/{YYYY-MM-DD Monday}`: entries {clientId: {amount, paid, date, name, address, front, invoiceId}}, carry [ids], moved [ids]. One doc per week holds all mows.
-- `jobs/{id}`: date, clientId, clientName, address, service, amount, hours, paid, kind (project | sub | mow-import), invoiceId, notes
+- `jobs/{id}`: date (date completed; empty = not done yet), clientId, clientName, address, service, amount, hours, paid, kind (project | sub | mow-import), invoiceId, notes, scheduledDate, startTime, durationHours, assignedCrew (see Schedule below)
 - `quotes/{id}` and `invoices/{id}`: number (Q-0001 / INV-0001), date, due or validDays, clientId, clientName, address, items [{desc, qty, rate}], taxRate, status, notes, campaign, refs (invoices: the mows and jobs they cover)
 - `expenses/{id}`: date, category, description, amount, receipt, receiptType
 - `crew/{id}` and `shifts/{id}`: workers and logged hours. Paying a worker creates a Labour expense.
@@ -26,6 +26,15 @@ Business app for B&B CO., a lawn and property services business in Toronto. The 
 - `settings/business`: business details, taxRate, goals, weeklyGoal, targetRate, calc (quote calculator rates), pin (hashed passcode)
 - `receipts/{id}`: data (data URL), type
 - Week groups: a week is "A" when the number of whole weeks from 2026-01-05 to its Monday is even.
+
+## Schedule data model
+Helpers live in the `// ---------- SCHEDULE (data layer) ----------` section of `index.html`.
+- **Jobs.** `scheduledDate` (`YYYY-MM-DD`; empty or missing = unscheduled), `startTime` (`HH:MM`, optional), `durationHours` (number or null), `assignedCrew` (array of `crew` ids; missing = []).
+- **Done vs. not done.** A job is done when it has a completed `date` (`jobDone(j)`). Jobs that aren't done are left out of revenue, unpaid totals, CSV exports and pricing stats, and are listed under "Not done yet" on the Jobs page. A job on an invoice must stay done. Every job made before scheduling existed has a `date`, so it counts as done.
+- **Recurring lawns.** Weekly and bi-weekly clients have `day` (0=Mon..6=Sun, the same numbering as `weekplans`). There is **no record per week**. Visits are calculated with `lawnOccurrences(client, from, to)`: weekly means every week on `day`; bi-weekly means only weeks whose group matches `bwGroup`. Monthly, on-call, inactive clients, and clients with no `day` (or bi-weekly with no group) get no calculated visits.
+- **Exceptions.** Only changes are stored, on the client: `exceptions: [{ date, skip: true } | { date, to }]`, where `date` is the regular visit date being skipped or moved. A moved visit appears in the range that contains `to`. When `day`, `frequency` or `bwGroup` changes, the client form drops exceptions that no longer fall on a regular date. Missing = no exceptions.
+- **Everything at once.** `scheduleBetween(from, to)` returns lawn visits plus jobs with a `scheduledDate`. No screen uses it yet.
+- **Not merged yet.** The older per-week tools (`weekplans` days from "Plan days", and `weeks.moved` / `carry` from rain moves) don't read or write the new fields yet, and `lawnOccurrences` ignores them. The schedule screens are where they should be brought together.
 
 ## Security
 - Firestore rules live in the Firebase console, not in this repo. Only members listed in `businesses/bnb.members` can read or write. Never weaken rules, and never put client data in this repo. It's **public**.
