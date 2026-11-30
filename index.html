@@ -385,10 +385,51 @@ async function pump(path) {
 function put(coll, id, data) { S[coll][id] = data; save(`${coll}/${id}`, data); }
 function del(coll, id) { delete S[coll][id]; save(`${coll}/${id}`, null); }
 
+// ---------- SCHEDULE (data layer) ----------
+// Jobs: scheduledDate 'YYYY-MM-DD' ('' or missing = unscheduled), startTime 'HH:MM' (optional), durationHours (number or null), assignedCrew [crew ids].
+// A job is "done" once it has a completed `date`. Jobs that aren't done yet are kept out of revenue, unpaid totals and pricing stats.
+// Lawns (weekly or bi-weekly clients): day = recurring weekday (0=Mon..6=Sun, same as weekplans). No record per week:
+// visits are calculated from day + frequency (+ bwGroup for bi-weekly). Only changes are stored, in exceptions:
+// [{ date: 'YYYY-MM-DD', skip: true }] or [{ date, to: 'YYYY-MM-DD' }], where date is the regular visit date being skipped or moved.
+// Note: the older per-week tools (weekplans days, weeks.moved / carry) are not read here yet.
+const jobDone = j => !!(j && j.date);
+const jobScheduled = j => !!(j && j.scheduledDate);
+const jobCrew = j => Array.isArray(j?.assignedCrew) ? j.assignedCrew : [];
+const hasDay = c => !!c && c.day !== undefined && c.day !== null && c.day !== '' && Number(c.day) >= 0 && Number(c.day) <= 6;
+const lawnRecurs = c => !!c && c.active !== false && hasDay(c) && (c.frequency === 'weekly' || (c.frequency === 'biweekly' && !!c.bwGroup));
+const lawnExceptions = c => Array.isArray(c?.exceptions) ? c.exceptions.filter(x => x && x.date) : [];
+// Is `date` one of the lawn's regular visit dates (before skips and moves)?
+function isRegularDate(c, date) {
+  if (!lawnRecurs(c) || !date) return false;
+  const ws = mondayOf(date);
+  if (addDays(ws, Number(c.day)) !== date) return false;
+  return c.frequency === 'weekly' || c.bwGroup === weekGroup(ws);
+}
+// One lawn's visits from `from` to `to` (inclusive), with skips and moves applied: [{ date, original, moved }]
+function lawnOccurrences(c, from, to) {
+  const out = []; if (!lawnRecurs(c) || !from || !to || from > to) return out;
+  const ex = {}; for (const x of lawnExceptions(c)) ex[x.date] = x;
+  for (let ws = mondayOf(from); ws <= to; ws = addDays(ws, 7)) {
+    const d = addDays(ws, Number(c.day));
+    if (d < from || d > to || ex[d] || !isRegularDate(c, d)) continue;
+    out.push({ date: d, original: d, moved: false });
+  }
+  for (const x of Object.values(ex)) if (!x.skip && x.to && x.to >= from && x.to <= to && isRegularDate(c, x.date)) out.push({ date: x.to, original: x.date, moved: true });
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+// Everything on the schedule between two dates: lawn visits and jobs with a scheduledDate. No screen uses this yet.
+function scheduleBetween(from, to) {
+  const out = [];
+  for (const [id, c] of Object.entries(S.clients)) for (const o of lawnOccurrences(c, from, to)) out.push(Object.assign({ type: 'lawn', clientId: id }, o));
+  for (const [id, j] of Object.entries(S.jobs)) if (j.scheduledDate && j.scheduledDate >= from && j.scheduledDate <= to) out.push({ type: 'job', jobId: id, clientId: j.clientId || '', date: j.scheduledDate, startTime: j.startTime || '', durationHours: Number(j.durationHours) || 0, assignedCrew: jobCrew(j), done: jobDone(j) });
+  return out.sort((a, b) => a.date.localeCompare(b.date) || (a.startTime || '').localeCompare(b.startTime || ''));
+}
+const upcomingJobs = () => Object.entries(S.jobs).filter(([, j]) => !jobDone(j));
+
 // ---------- derived data ----------
 function revenueEntries() {
   const out = [];
-  for (const [id, j] of Object.entries(S.jobs)) out.push({ key: 'job:' + id, date: j.date, amount: Number(j.amount) || 0, paid: !!j.paid, kind: j.kind || 'project', clientId: j.clientId || '', clientName: j.clientName || '', address: j.address || '', service: j.service || '', invoiceId: j.invoiceId || '', src: { t: 'job', id } });
+  for (const [id, j] of Object.entries(S.jobs)) if (jobDone(j)) out.push({ key: 'job:' + id, date: j.date, amount: Number(j.amount) || 0, paid: !!j.paid, kind: j.kind || 'project', clientId: j.clientId || '', clientName: j.clientName || '', address: j.address || '', service: j.service || '', invoiceId: j.invoiceId || '', src: { t: 'job', id } });
   for (const [w, doc] of Object.entries(S.weeks)) for (const [cid, e] of Object.entries(doc.entries || {})) out.push({ key: `mow:${w}:${cid}`, date: e.date || w, amount: Number(e.amount) || 0, paid: !!e.paid, kind: 'mow', clientId: cid, clientName: e.name || S.clients[cid]?.name || 'Client', address: e.address || S.clients[cid]?.address || '', service: e.front ? 'Lawn mowing (front only)' : 'Lawn mowing', front: !!e.front, invoiceId: e.invoiceId || '', src: { t: 'mow', w, cid } });
   return out;
 }
@@ -630,7 +671,8 @@ VIEWS.jobs = {
       if (q && !`${e.clientName} ${e.address} ${e.service}`.toLowerCase().includes(q)) return false;
       return true;
     }).sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.clientName.localeCompare(b.clientName));
-    if (!es.length) return `<section class="panel"><div class="empty">No jobs match these filters.</div></section>`;
+    const up = upcomingPanel(q);
+    if (!es.length) return up + `<section class="panel"><div class="empty">No jobs match these filters.</div></section>`;
     const total = es.reduce((a, e) => a + e.amount, 0);
     let html = '', cur = '';
     const groups = {}; es.forEach(e => { const k = (e.date || '').slice(0, 7); (groups[k] = groups[k] || []).push(e); });
@@ -640,9 +682,19 @@ VIEWS.jobs = {
       const tag = e.kind === 'mow' ? '<span class="pill green">Mow</span>' : e.kind === 'sub' ? '<span class="pill green">Plan</span>' : e.kind === 'mow-import' ? '<span class="pill">Imported</span>' : '';
       html += `<tr class="click" data-act="openEntry" data-key="${esc(e.key)}"><td class="muted num" style="white-space:nowrap">${fmtDate(e.date)}</td><td>${esc(e.clientName)}<div class="muted small">${esc(e.address && e.address !== e.clientName ? e.address : '')}</div></td><td>${esc(e.service)} ${tag}</td><td class="r num">${money(e.amount)}</td><td class="hide-sm">${e.kind === 'mow-import' ? '' : `<button class="pill ${e.paid ? 'green' : 'warn'}" data-act="togglePaid" data-key="${esc(e.key)}">${e.paid ? 'Paid' : 'Unpaid'}</button>`}</td></tr>`;
     }
-    return `<section class="panel"><h3>${es.length} entries <span class="muted">${money(total)} total</span></h3><div class="tbl-wrap"><table><thead><tr><th>Date</th><th>Client</th><th>Service</th><th class="r">Amount</th><th class="hide-sm">Status</th></tr></thead><tbody>${html}</tbody></table></div>${es.length > 600 ? '<p class="small muted">Showing the latest 600. Narrow by month to see the rest.</p>' : ''}</section>`;
+    return up + `<section class="panel"><h3>${es.length} entries <span class="muted">${money(total)} total</span></h3><div class="tbl-wrap"><table><thead><tr><th>Date</th><th>Client</th><th>Service</th><th class="r">Amount</th><th class="hide-sm">Status</th></tr></thead><tbody>${html}</tbody></table></div>${es.length > 600 ? '<p class="small muted">Showing the latest 600. Narrow by month to see the rest.</p>' : ''}</section>`;
   }
 };
+// Jobs that aren't done yet (scheduled or unscheduled). Listed apart because they don't count as revenue.
+function upcomingPanel(q) {
+  const list = upcomingJobs().filter(([, j]) => !q || `${j.clientName} ${j.address} ${j.service}`.toLowerCase().includes(q))
+    .sort((a, b) => (a[1].scheduledDate || '9999').localeCompare(b[1].scheduledDate || '9999') || (a[1].startTime || '').localeCompare(b[1].startTime || ''));
+  if (!list.length) return '';
+  const crewNames = j => jobCrew(j).map(w => S.crew[w]?.name).filter(Boolean).join(', ');
+  return `<section class="panel"><h3>Not done yet <span class="muted">${list.length} job${list.length === 1 ? '' : 's'} · not counted in revenue</span></h3><div class="tbl-wrap"><table><thead><tr><th>Scheduled</th><th>Client</th><th>Service</th><th class="r">Amount</th></tr></thead><tbody>
+    ${list.map(([id, j]) => `<tr class="click" data-act="openJob" data-id="${esc(id)}"><td class="num" style="white-space:nowrap">${j.scheduledDate ? `${DOW[(parse(j.scheduledDate).getDay() + 6) % 7]} ${fmtDate(j.scheduledDate)}${j.startTime ? ` <span class="muted">${esc(j.startTime)}</span>` : ''}` : '<span class="pill">Unscheduled</span>'}</td><td>${esc(j.clientName)}<div class="muted small">${esc(j.address && j.address !== j.clientName ? j.address : '')}</div></td><td>${esc(j.service)}${crewNames(j) ? `<div class="muted small">${esc(crewNames(j))}</div>` : ''}</td><td class="r num">${money(j.amount)}</td></tr>`).join('')}
+  </tbody></table></div></section>`;
+}
 function entryByKey(key) { return revenueEntries().find(e => e.key === key); }
 
 // ---------- CLIENTS ----------
@@ -810,25 +862,40 @@ function ensureClient(label, address) {
 
 // Job dialog
 function jobDialog(id, preset) {
-  const j = id ? S.jobs[id] : Object.assign({ date: today(), clientId: '', clientName: '', address: '', service: '', amount: '', paid: false, notes: '', kind: 'project' }, preset || {});
-  const c = S.clients[j.clientId];
+  const j = id ? S.jobs[id] : Object.assign({ date: today(), clientId: '', clientName: '', address: '', service: '', amount: '', paid: false, notes: '', kind: 'project', scheduledDate: '', startTime: '', durationHours: null, assignedCrew: [] }, preset || {});
+  const c = S.clients[j.clientId], done = jobDone(j), assigned = jobCrew(j);
+  const crewList = Object.entries(S.crew).filter(([w, x]) => x.active !== false || assigned.includes(w)).sort((a, b) => (a[1].name || '').localeCompare(b[1].name || ''));
   openDlg(`${dlgHead(id ? 'Edit job' : 'Log a job')}<form id="jobForm" class="dlg" style="max-height:none"><div class="dlg-b"><div class="fields">
     <label class="field wide"><span>Client</span><input class="inp" id="j_client" list="clientList" required value="${esc(c ? clientLabel(c) : j.clientName)}" placeholder="Start typing a name or address">${clientDatalist()}</label>
     <label class="field"><span>Service</span><input class="inp" id="j_service" list="svcList" required value="${esc(j.service)}">${svcDatalist()}</label>
-    <label class="field"><span>Date completed</span><input class="inp" id="j_date" type="date" required value="${esc(j.date)}"></label>
+    <label class="field"><span>&nbsp;</span><span class="check"><input type="checkbox" id="j_done" ${done ? 'checked' : ''}> Job is done</span></label>
+    <label class="field"><span>Date completed</span><input class="inp" id="j_date" type="date" ${done ? 'required' : 'disabled'} value="${esc(j.date || today())}"></label>
     <label class="field"><span>Amount ($)</span><input class="inp" id="j_amount" type="number" step="0.01" min="0" required value="${esc(j.amount)}"></label>
     <label class="field"><span>Hours spent (optional)</span><input class="inp" id="j_hours" type="number" step="0.25" min="0" value="${esc(j.hours ?? '')}" placeholder="Total crew hours"></label>
     <label class="field"><span>&nbsp;</span><span class="check"><input type="checkbox" id="j_paid" ${j.paid ? 'checked' : ''}> Paid</span></label>
     <label class="field wide"><span>Notes</span><textarea class="inp" id="j_notes" rows="2">${esc(j.notes)}</textarea></label></div>
+    <span class="label">Schedule</span><div class="fields">
+    <label class="field"><span>Scheduled date (blank = unscheduled)</span><input class="inp" id="j_sched" type="date" value="${esc(j.scheduledDate || '')}"></label>
+    <label class="field"><span>Start time (optional)</span><input class="inp" id="j_start" type="time" value="${esc(j.startTime || '')}"></label>
+    <label class="field"><span>How long (hours)</span><input class="inp" id="j_dur" type="number" step="0.25" min="0" value="${esc(j.durationHours ?? '')}" placeholder="e.g. 3"></label>
+    <div class="field wide"><span>Crew on this job</span>${crewList.length ? `<div class="toolbar">${crewList.map(([w, x]) => `<label class="check"><input type="checkbox" data-jcrew="${esc(w)}" ${assigned.includes(w) ? 'checked' : ''}> ${esc(x.name)}</label>`).join('')}</div>` : '<span class="small muted">Add workers on the Crew page to assign them here.</span>'}</div></div>
     ${j.invoiceId ? `<p class="small muted">On invoice ${esc(S.invoices[j.invoiceId]?.number || '')}.</p>` : ''}
     ${id ? confirmBar('Delete this job?', 'delJob', id) : ''}</div>
     <div class="dlg-f">${id ? '<button type="button" class="btn danger sp" data-act="askConfirm">Delete</button>' : '<span class="sp"></span>'}<button type="button" class="btn" data-act="closeDlg">Cancel</button><button class="btn primary" type="submit">${id ? 'Save' : 'Log job'}</button></div></form>`);
   $('#j_client').addEventListener('change', () => { const cid = findClientByLabel($('#j_client').value); if (cid && !$('#j_amount').value && S.clients[cid].mowPrice && /mow/i.test($('#j_service').value)) $('#j_amount').value = S.clients[cid].mowPrice; });
+  $('#j_done').addEventListener('change', e => { const d = $('#j_date'); d.disabled = !e.target.checked; d.required = e.target.checked; if (e.target.checked && !d.value) d.value = today(); });
   $('#jobForm').addEventListener('submit', e => { e.preventDefault();
+    const isDone = $('#j_done').checked;
+    if (!isDone && j.invoiceId) { toast('This job is on an invoice, so it has to stay marked as done.', true); return; }
     const label = $('#j_client').value.trim(); const cid = j.kind === 'mow-import' ? '' : ensureClient(label); const cl = S.clients[cid] || {};
     const data = Object.assign({}, clone(j), { date: $('#j_date').value, clientId: cid || '', clientName: cl.name || label, address: cl.address || '', service: $('#j_service').value.trim(), amount: r2($('#j_amount').value), hours: $('#j_hours').value === '' ? null : Number($('#j_hours').value), paid: $('#j_paid').checked, notes: $('#j_notes').value.trim() });
+    data.date = isDone ? $('#j_date').value : '';
+    data.scheduledDate = $('#j_sched').value;
+    data.startTime = data.scheduledDate ? $('#j_start').value : '';
+    data.durationHours = $('#j_dur').value === '' ? null : Number($('#j_dur').value);
+    data.assignedCrew = [...document.querySelectorAll('[data-jcrew]')].filter(x => x.checked).map(x => x.dataset.jcrew);
     if (!data.kind) data.kind = 'project';
-    put('jobs', id || uid('j'), data); closeDlg(); toast(id ? 'Job saved' : 'Job logged'); renderBody(); });
+    put('jobs', id || uid('j'), data); closeDlg(); toast(!isDone ? (data.scheduledDate ? `Scheduled for ${fmtDate(data.scheduledDate)}` : 'Saved as not done yet') : id ? 'Job saved' : 'Job logged'); renderBody(); });
 }
 function mowDialog(w, cid) {
   const e = S.weeks[w]?.entries?.[cid]; if (!e) return;
@@ -846,6 +913,8 @@ function mowDialog(w, cid) {
 function clientDialog(id) {
   const c = id ? S.clients[id] : { name: '', address: '', phone: '', email: '', source: '', frequency: 'weekly', mowPrice: '', active: true, notes: '' };
   let stats = '', history = '';
+  const usual = id ? usualPlannedDay(id) : null;
+  let exs = clone(lawnExceptions(c));
   if (id) {
     const st = clientStats(id, null);
     const es = st.entries.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
@@ -865,15 +934,35 @@ function clientDialog(id) {
     <label class="field"><span>Minutes per cut (for $/hour)</span><input class="inp" id="c_min" type="number" min="0" step="5" value="${esc(c.mowMinutes || '')}"></label>
     <label class="field"><span>How they pay</span><select class="inp" id="c_pay">${Object.entries(PAY).map(([k, l]) => `<option value="${k}" ${payType(c) === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="field"><span>Bi-weekly group</span><select class="inp" id="c_bw"><option value="" ${!c.bwGroup ? 'selected' : ''}>Not set</option>${['A', 'B'].map(g => `<option value="${g}" ${c.bwGroup === g ? 'selected' : ''}>Week ${g}${weekGroup(mondayOf(today())) === g ? ' (this week)' : ''}</option>`).join('')}</select></label>
+    <label class="field"><span>Mowing day (weekly &amp; bi-weekly)</span><select class="inp" id="c_day"><option value="" ${!hasDay(c) ? 'selected' : ''}>Not set${!hasDay(c) && usual != null ? ` (usually planned ${DOW_L[usual]})` : ''}</option>${DOW_L.map((d, i) => `<option value="${i}" ${hasDay(c) && Number(c.day) === i ? 'selected' : ''}>${d}</option>`).join('')}</select></label>
     <label class="field"><span>How they found you / contact via</span><input class="inp" id="c_source" value="${esc(c.source)}" placeholder="Facebook, referral, door hanger…"></label>
     <label class="field"><span>&nbsp;</span><span class="check"><input type="checkbox" id="c_active" ${c.active !== false ? 'checked' : ''}> Active client</span></label>
     <label class="field wide"><span>Notes (gate code, dog, problem areas…)</span><textarea class="inp" id="c_notes" rows="2">${esc(c.notes)}</textarea></label></div>
+    ${id ? `<div><span class="label">Skipped or moved visits</span><div id="exBox"></div></div>` : ''}
     ${history}${id ? confirmBar('Delete this client? Their past jobs stay in your revenue.', 'delClient', id) : ''}</div>
     <div class="dlg-f">${id ? '<button type="button" class="btn danger sp" data-act="askConfirm">Delete</button>' : '<span class="sp"></span>'}<button type="button" class="btn" data-act="closeDlg">Cancel</button><button class="btn primary">${id ? 'Save' : 'Add client'}</button></div></form>`);
+  const exLabel = x => `${DOW[(parse(x.date).getDay() + 6) % 7]} ${fmtDate(x.date)}`;
+  const renderEx = () => { const box = $('#exBox'); if (!box) return;
+    if (!lawnRecurs(c)) { box.innerHTML = `<p class="small muted" style="margin:4px 0 0">Set a mowing day (and a group for bi-weekly), save, then reopen this client to skip or move a week.</p>`; return; }
+    const list = exs.slice().sort((a, b) => a.date.localeCompare(b.date));
+    box.innerHTML = `${list.length ? `<div class="toolbar" style="margin:6px 0">${list.map(x => `<span class="pill">${x.skip ? `Skip ${exLabel(x)}` : `${exLabel(x)} → ${DOW[(parse(x.to).getDay() + 6) % 7]} ${fmtDate(x.to)}`} <button type="button" class="pill" data-exdel="${esc(x.date)}" aria-label="Remove">✕</button></span>`).join('')}</div>` : '<p class="small muted" style="margin:4px 0">None. Every regular visit is on.</p>'}
+      <div class="toolbar"><input class="inp" type="date" id="ex_date" aria-label="Regular visit date" style="max-width:170px"><select class="inp" id="ex_kind" style="max-width:140px"><option value="skip">Skip it</option><option value="move">Move it to</option></select><input class="inp" type="date" id="ex_to" aria-label="New date" style="max-width:170px"><button type="button" class="btn sm" id="ex_add">Add</button></div>`;
+    box.querySelectorAll('[data-exdel]').forEach(b => b.addEventListener('click', () => { exs = exs.filter(x => x.date !== b.dataset.exdel); renderEx(); }));
+    $('#ex_add').addEventListener('click', () => {
+      const d = $('#ex_date').value, kind = $('#ex_kind').value, to = $('#ex_to').value;
+      if (!isRegularDate(c, d)) { toast(`Pick one of their regular dates (a ${DOW_L[Number(c.day)]}${c.frequency === 'biweekly' ? ` in a week ${c.bwGroup}` : ''}).`, true); return; }
+      if (kind === 'move' && (!to || to === d)) { toast('Pick the new date for this visit.', true); return; }
+      exs = exs.filter(x => x.date !== d).concat(kind === 'skip' ? [{ date: d, skip: true }] : [{ date: d, to }]); renderEx(); });
+  };
+  renderEx();
   $('#clientForm').addEventListener('submit', e => { e.preventDefault();
     const data = Object.assign({}, clone(c), { name: $('#c_name').value.trim(), address: $('#c_address').value.trim(), phone: $('#c_phone').value.trim(), email: $('#c_email').value.trim(), frequency: $('#c_freq').value, mowPrice: r2($('#c_price').value), frontPrice: Number($('#c_front').value) || 0, source: $('#c_source').value.trim(), mowMinutes: Number($('#c_min').value) || 0, pay: $('#c_pay').value, bwGroup: $('#c_bw').value, active: $('#c_active').checked, notes: $('#c_notes').value.trim() });
     if (!id) data.createdAt = today();
-    put('clients', id || uid('c'), data); closeDlg(); toast(id ? 'Client saved' : 'Client added'); renderBody(); });
+    if ($('#c_day').value === '') delete data.day; else data.day = Number($('#c_day').value);
+    // Skips and moves only make sense for the regular dates; drop any that no longer match after a day, plan or group change.
+    const kept = exs.filter(x => isRegularDate(data, x.date)), dropped = exs.length - kept.length;
+    if (kept.length) data.exceptions = kept; else delete data.exceptions;
+    put('clients', id || uid('c'), data); closeDlg(); toast((id ? 'Client saved' : 'Client added') + (dropped ? ` · ${dropped} skip/move${dropped === 1 ? '' : 's'} no longer matched and ${dropped === 1 ? 'was' : 'were'} removed` : '')); renderBody(); });
 }
 
 // Expense dialog
@@ -1172,7 +1261,7 @@ VIEWS.pricing = {
     const avgH = minsSum ? revTimed / (minsSum / 60) : null;
     const anyNext = rows.some(([, c]) => c.nextPrice);
     // projects by service
-    const svc = {}; for (const j of Object.values(S.jobs)) { if (!(Number(j.hours) > 0) || isMowKind(j.kind)) continue; const k = normSvc(j.service); const o = svc[k] || (svc[k] = { rev: 0, hrs: 0, n: 0 }); o.rev += Number(j.amount) || 0; o.hrs += Number(j.hours); o.n++; }
+    const svc = {}; for (const j of Object.values(S.jobs)) { if (!(Number(j.hours) > 0) || isMowKind(j.kind) || !jobDone(j)) continue; const k = normSvc(j.service); const o = svc[k] || (svc[k] = { rev: 0, hrs: 0, n: 0 }); o.rev += Number(j.amount) || 0; o.hrs += Number(j.hours); o.n++; }
     const svcRows = Object.entries(svc).map(([k, o]) => [k, o, o.rev / o.hrs]).sort((a, b) => a[2] - b[2]);
     return `<div class="kpis"><div class="kpi ${avgH != null && avgH < target ? '' : 'hero'}"><span class="label">Mowing $/hour</span><span class="v">${avgH != null ? money0(avgH) : '—'}</span><span class="s">${timed ? `across ${timed} timed lawns` : 'add minutes below to see this'}</span></div>
       <div class="kpi"><span class="label">Under ${money0(target)}/hr</span><span class="v">${below}</span><span class="s">lawns worth a price review</span></div>
@@ -1315,6 +1404,8 @@ const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const DOW_L = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const dowOf = d => (parse(d).getDay() + 6) % 7;
 const weekPlan = ws => S.weekplans[ws] || { days: {}, focus: '' };
+// The weekday a client is most often planned on in "Plan days" (a hint for their recurring day), or null.
+function usualPlannedDay(cid) { const n = [0, 0, 0, 0, 0, 0, 0]; for (const p of Object.values(S.weekplans)) { const d = p?.days?.[cid]; if (d != null && d !== '' && n[Number(d)] != null) n[Number(d)]++; } const best = Math.max(...n); return best ? n.indexOf(best) : null; }
 function savePlan(ws, p) { S.weekplans[ws] = p; save(`weekplans/${ws}`, p); }
 function weekMoney(ws) { const we = addDays(ws, 6); return revenueEntries().filter(e => e.date >= ws && e.date <= we).reduce((a, e) => a + e.amount, 0); }
 let WP = null;
@@ -1341,7 +1432,7 @@ function calcDialog(preset) {
   renderCalc(); if (!dlg.open) { try { dlg.showModal(); } catch (e) { dlg.setAttribute('open', ''); } }
 }
 function pastFor(service) {
-  const k = normSvc(service); const js = Object.values(S.jobs).filter(j => !isMowKind(j.kind) && normSvc(j.service) === k && Number(j.amount) > 0);
+  const k = normSvc(service); const js = Object.values(S.jobs).filter(j => jobDone(j) && !isMowKind(j.kind) && normSvc(j.service) === k && Number(j.amount) > 0);
   if (!js.length) return null;
   const a = js.map(j => Number(j.amount)).sort((x, y) => x - y); const hrs = js.filter(j => Number(j.hours) > 0);
   return { n: a.length, min: a[0], max: a.at(-1), avg: a.reduce((s, v) => s + v, 0) / a.length, med: a.at(Math.floor(a.length / 2)), perHour: hrs.length ? hrs.reduce((s, j) => s + Number(j.amount), 0) / hrs.reduce((s, j) => s + Number(j.hours), 0) : null, recent: js.sort((x, y) => (y.date || '').localeCompare(x.date || '')).slice(0, 3) };
@@ -1581,6 +1672,7 @@ document.addEventListener('click', async e => {
     case 'togglePaid': { e.stopPropagation(); const en = entryByKey(a.dataset.key); if (en) { setEntryPaid(en.src, !en.paid); renderBody(); } break; }
     case 'openEntry': { const en = entryByKey(a.dataset.key); if (!en) break; if (en.src.t === 'job') jobDialog(en.src.id); else mowDialog(en.src.w, en.src.cid); break; }
     case 'newJob': jobDialog(null); break;
+    case 'openJob': if (S.jobs[id]) jobDialog(id); break;
     case 'jobFor': jobDialog(null, { clientId: id }); break;
     case 'openClient': clientDialog(id); break;
     case 'newClient': clientDialog(null); break;
