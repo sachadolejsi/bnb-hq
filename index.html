@@ -261,6 +261,24 @@ dialog::backdrop{background:rgba(10,20,14,.45)}
 .bedit{display:grid;gap:8px}
 .brow{display:grid;grid-template-columns:92px 92px minmax(0,1fr) 110px 32px;gap:6px;align-items:center}
 @media (max-width:620px){.brow{grid-template-columns:1fr 1fr 32px}.brow [data-bk="title"]{grid-column:1/-1;order:-1}.brow select{grid-column:1/3}}
+/* Schedule: 7 day columns on wide screens, a list grouped by day on narrow ones */
+.sched{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
+.sday{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:8px;min-width:0;display:flex;flex-direction:column;gap:6px;min-height:180px}
+.sday.today{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.sday-h{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 6px;padding:2px 2px 7px;border-bottom:1px solid var(--line)}
+.sday-h b{font-family:var(--f-display);font-size:.95rem}
+.sday-h .muted{font-size:.8rem}
+.sday-none{font-size:.8rem;color:var(--muted);padding:4px 2px}
+.sitem{display:block;width:100%;text-align:left;border:1px solid var(--line);border-left:4px solid var(--c-mow);border-radius:8px;background:var(--surface);padding:6px 8px;cursor:pointer;font:inherit;color:inherit;min-width:0}
+.sitem.job{border-left-color:var(--c-proj)}
+.sitem:hover{background:var(--surface-2)}
+.sitem:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.sitem .t{display:block;font-size:.74rem;font-weight:700;color:var(--muted);letter-spacing:.02em}
+.sitem b{display:block;font-size:.88rem;line-height:1.25;overflow-wrap:anywhere}
+.sitem .m{display:block;font-size:.78rem;color:var(--muted);overflow-wrap:anywhere}
+.sitem.done{opacity:.62}
+.sitem .pill{font-size:.66rem;padding:1px 6px;margin-top:3px;white-space:normal}
+@media (max-width:960px){.sched{grid-template-columns:1fr}.sday{min-height:0}.sday-h{border-bottom:0;padding-bottom:0}.sday.is-empty{flex-direction:row;align-items:center;justify-content:space-between}.sday.is-empty .sday-h{flex:1}}
 @media (prefers-reduced-motion: reduce){*{transition:none!important}}
 </style>
 
@@ -282,6 +300,7 @@ dialog::backdrop{background:rgba(10,20,14,.45)}
     <nav class="nav" id="nav" aria-label="Sections">
       <button data-go="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Overview</button>
       <button data-go="week"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4M8 15l2.5 2.5L16 12"/></svg>Lawns</button>
+      <button data-go="schedule" data-sec><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4M7 13h3M7 17h3M14 13h3"/></svg>Schedule</button>
       <button data-go="jobs" data-sec><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>Jobs</button>
       <button data-go="clients"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-7 7-7s7 3 7 7M17 4a4 4 0 0 1 0 8M22 21c0-3-1.5-5.5-4-6.5"/></svg>Clients</button>
       <button data-go="billing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6M9 13h8M9 17h5"/></svg>Billing</button>
@@ -649,6 +668,48 @@ function toggleMow(cid, wsArg, silent) {
   renderBody();
   if (!silent) toast(`${S.clients[cid]?.name || 'Lawn'} ${added ? 'marked done' : 'unticked'}`, false, () => toggleMow(cid, ws, true));
 }
+
+// ---------- SCHEDULE (view) ----------
+// Read-only week view built on scheduleBetween(): lawn visits (recurring day + exceptions) and jobs with a scheduledDate.
+// Tapping an item opens the existing client or job form. Nothing here writes data.
+const SCHED_FULL_HOURS = 8;   // a day over this many hours is flagged as heavy
+const schedWs = () => S.schedWs || (S.schedWs = mondayOf(today()));
+const fmtHrs = h => `${r2(h)} h`;
+function schedItemHours(it) { if (it.type === 'job') return Number(it.durationHours) || 0; const m = Number(S.clients[it.clientId]?.mowMinutes) || 0; return m / 60; }
+function schedItemHtml(it) {
+  const h = schedItemHours(it);
+  if (it.type === 'lawn') {
+    const c = S.clients[it.clientId] || {};
+    const mowed = !!S.weeks[mondayOf(it.date)]?.entries?.[it.clientId];
+    return `<button type="button" class="sitem${mowed ? ' done' : ''}" data-act="openClient" data-id="${esc(it.clientId)}"><span class="t">${FREQ[c.frequency] || 'Lawn'} lawn</span><b>${esc(c.name || 'Client')}</b>${c.address && c.address !== c.name ? `<span class="m">${esc(c.address)}</span>` : ''}<span class="m">${h ? `${Math.round(h * 60)} min` : 'No time per cut'}</span>${it.moved ? `<span class="pill warn">Moved from ${DOW[(parse(it.original).getDay() + 6) % 7]} ${fmtDate(it.original)}</span>` : ''}${mowed ? '<span class="pill green">Mowed</span>' : ''}</button>`;
+  }
+  const j = S.jobs[it.jobId] || {};
+  const crew = it.assignedCrew.map(w => S.crew[w]?.name).filter(Boolean).join(', ');
+  return `<button type="button" class="sitem job${it.done ? ' done' : ''}" data-act="openJob" data-id="${esc(it.jobId)}"><span class="t">${it.startTime ? esc(it.startTime) : 'Any time'}${h ? ` · ${fmtHrs(h)}` : ''}</span><b>${esc(j.clientName || 'Client')}</b><span class="m">${esc(j.service || 'Job')}</span>${crew ? `<span class="m">Crew: ${esc(crew)}</span>` : ''}${it.done ? '<span class="pill green">Done</span>' : ''}</button>`;
+}
+VIEWS.schedule = {
+  shell: () => `<div class="vhead"><h2>Schedule</h2><div class="toolbar"><button class="btn" data-act="schedPrev" aria-label="Previous week">←</button><button class="btn" data-act="schedToday">This week</button><button class="btn" data-act="schedNext" aria-label="Next week">→</button></div></div>`,
+  body() {
+    const ws = schedWs(), we = addDays(ws, 6), cur = mondayOf(today());
+    const items = scheduleBetween(ws, we);
+    // Order within a day: timed jobs by start time, then lawns in route order, then jobs with no time.
+    const rank = it => it.type === 'job' && it.startTime ? 0 : it.type === 'lawn' ? 1 : 2;
+    const route = it => it.type === 'lawn' ? (S.clients[it.clientId]?.route ?? 1e6) : 0;
+    const name = it => (it.type === 'lawn' ? S.clients[it.clientId]?.name : S.jobs[it.jobId]?.clientName) || '';
+    items.sort((a, b) => rank(a) - rank(b) || (a.startTime || '').localeCompare(b.startTime || '') || route(a) - route(b) || name(a).localeCompare(name(b)));
+    const days = Array.from({ length: 7 }, (_, i) => { const date = addDays(ws, i); const list = items.filter(it => it.date === date); return { i, date, list, hrs: list.reduce((a, it) => a + schedItemHours(it), 0), untimed: list.filter(it => !schedItemHours(it)).length }; });
+    const weekHrs = days.reduce((a, d) => a + d.hrs, 0), nLawns = items.filter(it => it.type === 'lawn').length, nJobs = items.length - nLawns;
+    const noDay = Object.values(S.clients).filter(c => c.active !== false && ['weekly', 'biweekly'].includes(c.frequency) && !lawnRecurs(c)).length;
+    const unsched = upcomingJobs().filter(([, j]) => !jobScheduled(j)).length;
+    const rel = ws === cur ? '<span class="pill green">This week</span>' : ws === addDays(cur, 7) ? '<span class="pill">Next week</span>' : ws === addDays(cur, -7) ? '<span class="pill">Last week</span>' : '';
+    const notes = [noDay ? `${noDay} weekly or bi-weekly lawn${noDay === 1 ? ' has' : 's have'} no mowing day (or bi-weekly group), so ${noDay === 1 ? 'it isn\'t' : 'they aren\'t'} shown. Set it on the client.` : '', unsched ? `${unsched} job${unsched === 1 ? ' is' : 's are'} not scheduled yet. <button class="btn sm" data-go="jobs">See jobs</button>` : ''].filter(Boolean);
+    return `<section class="panel"><div class="wk-head"><span class="wk-range">${fmtDate(ws)} – ${fmtDate(we)}</span>${rel}<span class="muted" style="margin-left:auto"><b class="num" style="color:var(--ink)">${fmtHrs(weekHrs)}</b> planned · ${nLawns} lawn${nLawns === 1 ? '' : 's'} · ${nJobs} job${nJobs === 1 ? '' : 's'}</span></div>
+      ${notes.length ? `<div class="small muted" style="margin-top:8px;display:grid;gap:4px">${notes.map(n => `<div>${n}</div>`).join('')}</div>` : ''}</section>
+    <div class="sched">${days.map(d => `<section class="sday${d.date === today() ? ' today' : ''}${d.list.length ? '' : ' is-empty'}" aria-label="${DOW_L[d.i]} ${fmtDate(d.date)}">
+      <div class="sday-h"><span><b>${DOW[d.i]}</b> <span class="muted">${fmtDate(d.date)}</span></span>${d.list.length ? `<span><span class="pill${d.hrs > SCHED_FULL_HOURS ? ' warn' : ''}" title="${d.hrs > SCHED_FULL_HOURS ? `Over ${SCHED_FULL_HOURS} hours` : 'Total hours'}">${fmtHrs(d.hrs)}</span>${d.untimed ? ` <span class="muted" title="Items with no hours or minutes per cut set">+${d.untimed} no time</span>` : ''}</span>` : ''}</div>
+      ${d.list.length ? d.list.map(schedItemHtml).join('') : '<div class="sday-none">Nothing scheduled</div>'}</section>`).join('')}</div>`;
+  }
+};
 
 // ---------- JOBS ----------
 VIEWS.jobs = {
@@ -1395,7 +1456,7 @@ const RECEIPT_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'ap
 
 // ---------- More menu (phone) ----------
 function moreDialog() {
-  const items = [['jobs', 'Jobs', 'Every job and mow, paid or unpaid'], ['costs', 'Expenses', 'Costs, receipts and your tax summary'], ['pricing', 'Pricing', 'Hourly rates and next season\'s prices'], ['crew', 'Crew', 'Hours and wages'], ['settings', 'Settings', 'Business details, goals and backups']];
+  const items = [['schedule', 'Schedule', 'Jobs and lawns for the week, day by day'], ['jobs', 'Jobs', 'Every job and mow, paid or unpaid'], ['costs', 'Expenses', 'Costs, receipts and your tax summary'], ['pricing', 'Pricing', 'Hourly rates and next season\'s prices'], ['crew', 'Crew', 'Hours and wages'], ['settings', 'Settings', 'Business details, goals and backups']];
   openDlg(`${dlgHead('More')}<div class="dlg-b"><div class="lawns">${items.map(([v, l, d]) => `<button type="button" class="lawn" data-go="${v}" style="grid-template-columns:minmax(0,1fr) auto;text-align:left"><span class="who"><b>${l}</b><span>${d}</span></span><span aria-hidden="true">›</span></button>`).join('')}</div></div>`);
 }
 
@@ -1655,6 +1716,9 @@ document.addEventListener('click', async e => {
     case 'payWorker': e.stopPropagation(); payWorker(id); break;
     case 'delWorker': del('crew', id); closeDlg(); toast('Worker deleted'); renderBody(); break;
     case 'delShift': del('shifts', id); closeDlg(); toast('Shift deleted'); renderBody(); break;
+    case 'schedPrev': S.schedWs = addDays(schedWs(), -7); renderBody(); break;
+    case 'schedNext': S.schedWs = addDays(schedWs(), 7); renderBody(); break;
+    case 'schedToday': S.schedWs = mondayOf(today()); renderBody(); break;
     case 'wkPrev': S.weekStart = addDays(S.weekStart, -7); renderBody(); break;
     case 'wkNext': S.weekStart = addDays(S.weekStart, 7); renderBody(); break;
     case 'wkToday': S.weekStart = mondayOf(today()); renderBody(); break;
