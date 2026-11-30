@@ -785,13 +785,42 @@ function jobInfoDialog(id) {
     <div class="dlg-f"><span class="sp"></span>${j.clientId && S.clients[j.clientId] ? `<button type="button" class="btn" data-act="openClient" data-id="${esc(j.clientId)}">Client</button>` : ''}<button type="button" class="btn primary" data-act="openJob" data-id="${esc(id)}">Edit job</button></div>`);
 }
 // The lawns due on one mowing day.
+let PUSH_UNDO = null;   // last push from the lawn list, so it can be undone inside the dialog
 function lawnDayDialog(date) {
   const d = schedWeek(mondayOf(date)).find(x => x.date === date); if (!d) return;
-  const doc = S.weeks[mondayOf(date)] || {};
-  openDlg(`${dlgHead(`Lawn mowing · ${DOW_L[d.i]}, ${fmtDate(date)}`)}<div class="dlg-b"><p class="muted small" style="margin:0">${d.lawns.length} lawn${d.lawns.length === 1 ? '' : 's'} in route order${d.lawns.some(l => lawnMinutes(l.clientId)) ? ` · about ${fmtHrs(d.lawns.reduce((a, l) => a + lawnMinutes(l.clientId), 0) / 60)}` : ''}</p>
-    <div class="lawns">${d.lawns.map(l => { const c = S.clients[l.clientId] || {}; const m = lawnMinutes(l.clientId); const mowed = !!doc.entries?.[l.clientId];
-      return `<button type="button" class="lawn" data-act="openClient" data-id="${esc(l.clientId)}" style="grid-template-columns:minmax(0,1fr) auto;text-align:left"><span class="who"><b>${esc(c.name || 'Client')}</b><span>${esc(c.address && c.address !== c.name ? c.address : '')}${m ? `${c.address ? ' · ' : ''}${m} min` : ''}</span></span><span class="toolbar">${l.moved ? `<span class="pill warn">Moved from ${DOW[(parse(l.original).getDay() + 6) % 7]}</span>` : ''}${mowed ? '<span class="pill green">Mowed</span>' : ''}<span aria-hidden="true">›</span></span></button>`; }).join('')}</div></div>
-    <div class="dlg-f"><span class="sp"></span><button type="button" class="btn" data-act="closeDlg">Close</button><button type="button" class="btn primary" data-act="schedLawnsTab" data-date="${date}">Open Lawns tab</button></div>`);
+  const doc = S.weeks[mondayOf(date)] || {}, next = addDays(date, 1);
+  const mowed = cid => !!doc.entries?.[cid], toPush = d.lawns.filter(l => !mowed(l.clientId)).length;
+  const undo = PUSH_UNDO && PUSH_UNDO.date === date ? `<div class="toolbar" role="status" style="background:var(--accent-soft);color:var(--accent);padding:8px 10px;border-radius:8px;font-weight:600"><span style="flex:1">${esc(PUSH_UNDO.msg)}</span><button type="button" class="btn sm" data-act="schedPushUndo">Undo</button></div>` : '';
+  openDlg(`${dlgHead(`Lawn mowing · ${DOW_L[d.i]}, ${fmtDate(date)}`)}<div class="dlg-b">${undo}${d.lawns.length ? `<p class="muted small" style="margin:0">${d.lawns.length} lawn${d.lawns.length === 1 ? '' : 's'} in route order${d.lawns.some(l => lawnMinutes(l.clientId)) ? ` · about ${fmtHrs(d.lawns.reduce((a, l) => a + lawnMinutes(l.clientId), 0) / 60)}` : ''}${toPush ? `. Rained out? Push them to ${DOW_L[(d.i + 1) % 7]}.` : ''}</p>
+    <div class="lawns">${d.lawns.map(l => { const c = S.clients[l.clientId] || {}; const m = lawnMinutes(l.clientId); const done = mowed(l.clientId);
+      return `<div class="lawn" style="grid-template-columns:minmax(0,1fr) auto;cursor:default"><button type="button" class="who" data-act="openClient" data-id="${esc(l.clientId)}" style="display:block;width:100%;min-width:0;border:0;background:none;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer"><b>${esc(c.name || 'Client')}</b><span>${esc(c.address && c.address !== c.name ? c.address : '')}${m ? `${c.address ? ' · ' : ''}${m} min` : ''}</span></button><span class="toolbar">${l.moved ? `<span class="pill warn">Moved from ${DOW[(parse(l.original).getDay() + 6) % 7]}</span>` : ''}${done ? '<span class="pill green">Mowed</span>' : `<button type="button" class="btn sm" data-act="schedPushOne" data-id="${esc(l.clientId)}" data-date="${date}" title="Push to ${DOW_L[(d.i + 1) % 7]}" aria-label="Push ${esc(c.name || 'this lawn')} to ${DOW_L[(d.i + 1) % 7]}">→</button>`}</span></div>`; }).join('')}</div>`
+    : `<div class="empty">No lawns left on this day.</div>`}</div>
+    <div class="dlg-f">${toPush ? `<button type="button" class="btn sp" data-act="schedPushDay" data-date="${date}">Push ${toPush === d.lawns.length ? 'all' : `${toPush} not mowed`} to ${DOW[(d.i + 1) % 7]} ${fmtDate(next)} →</button>` : '<span class="sp"></span>'}<button type="button" class="btn" data-act="closeDlg">Close</button><button type="button" class="btn primary" data-act="schedLawnsTab" data-date="${date}">Open Lawns tab</button></div>`);
+}
+// Push lawn visits on `date` to the next day by saving a move on each client (exceptions: { date: regular date, to }).
+// A visit that was already moved keeps its regular date as the key, so pushing it again just moves it one more day.
+function pushLawns(date, cids) {
+  const next = addDays(date, 1), before = {}; let n = 0;
+  for (const cid of cids) {
+    const c0 = S.clients[cid]; if (!c0) continue;
+    const o = lawnOccurrences(c0, date, date)[0]; if (!o) continue;
+    const c = clone(c0); before[cid] = clone(c0);
+    const ex = lawnExceptions(c).filter(x => x.date !== o.original);
+    if (next !== o.original) ex.push({ date: o.original, to: next });
+    if (ex.length) c.exceptions = ex; else delete c.exceptions;
+    put('clients', cid, c); n++;
+  }
+  if (!n) return;
+  // Several single pushes in a row add up, so one Undo puts all of them back.
+  const prev = PUSH_UNDO && PUSH_UNDO.date === date ? PUSH_UNDO : null;
+  const total = n + (prev ? prev.n : 0);
+  PUSH_UNDO = { date, n: total, before: Object.assign({}, before, prev ? prev.before : {}), msg: `${total} lawn${total === 1 ? '' : 's'} pushed to ${DOW_L[(parse(next).getDay() + 6) % 7]}` };
+  lawnDayDialog(date); renderBody();
+}
+function undoPush() {
+  const u = PUSH_UNDO; if (!u) return; PUSH_UNDO = null;
+  for (const [cid, c] of Object.entries(u.before)) put('clients', cid, c);
+  if (dlg.open) lawnDayDialog(u.date); renderBody(); toast('Push undone');
 }
 
 // ---------- JOBS ----------
@@ -1807,7 +1836,10 @@ document.addEventListener('click', async e => {
     case 'schedNext': S.schedWs = addDays(schedWs(), 7); renderBody(); break;
     case 'schedToday': S.schedWs = mondayOf(today()); renderBody(); break;
     case 'schedJob': jobInfoDialog(id); break;
-    case 'schedLawns': lawnDayDialog(a.dataset.date); break;
+    case 'schedLawns': PUSH_UNDO = null; lawnDayDialog(a.dataset.date); break;
+    case 'schedPushUndo': undoPush(); break;
+    case 'schedPushOne': pushLawns(a.dataset.date, [id]); break;
+    case 'schedPushDay': { const d = schedWeek(mondayOf(a.dataset.date)).find(x => x.date === a.dataset.date); const doc = S.weeks[mondayOf(a.dataset.date)] || {}; if (d) pushLawns(a.dataset.date, d.lawns.filter(l => !doc.entries?.[l.clientId]).map(l => l.clientId)); break; }
     case 'schedLawnsTab': S.weekStart = mondayOf(a.dataset.date); go('week'); break;
     case 'schedNew': { // new job, not done yet; dated (and timed) from where the calendar was tapped
       const date = a.dataset.date || (schedWs() === mondayOf(today()) ? today() : schedWs()); let startTime = '';
