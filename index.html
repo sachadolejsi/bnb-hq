@@ -405,7 +405,7 @@ const S = {
   view: 'home', year: new Date().getFullYear(), weekStart: mondayOf(today()),
   f: { jobsQ: '', jobsMonth: 'all', jobsType: 'all', jobsPaid: 'all', clientsQ: '', clientsF: 'active', billTab: 'owed', billStatus: 'open', owedF: 'all', campaign: 'all', raisePct: 8, raiseRound: '5', raiseOnlyLow: false, billQ: '', costMonth: 'all' }
 };
-const settings = () => Object.assign({ businessName: 'B&B CO.', tagline: 'Home & property services', phone: '', email: '', address: '', hst: '', taxRate: 0, terms: 'Payment due on receipt. E-transfer or cash accepted.', etransfer: '', services: DEFAULT_SERVICES.join(', ') }, S.settings);
+const settings = () => Object.assign({ businessName: 'B&B CO.', tagline: 'Home & property services', phone: '', email: '', address: '', hst: '', taxRate: 0, seasonStart: '05-01', seasonEnd: '10-31', terms: 'Payment due on receipt. E-transfer or cash accepted.', etransfer: '', services: DEFAULT_SERVICES.join(', ') }, S.settings);
 const services = () => settings().services.split(',').map(s => s.trim()).filter(Boolean);
 
 // ---------- persistence (one write at a time per document) ----------
@@ -445,12 +445,14 @@ const jobScheduled = j => !!(j && j.scheduledDate);
 const jobCrew = j => Array.isArray(j?.assignedCrew) ? j.assignedCrew : [];
 const hasDay = c => !!c && c.day !== undefined && c.day !== null && c.day !== '' && Number(c.day) >= 0 && Number(c.day) <= 6;
 const lawnRecurs = c => !!c && c.active !== false && hasDay(c) && (c.frequency === 'weekly' || (c.frequency === 'biweekly' && !!c.bwGroup));
+// Mowing season (settings, 'MM-DD', repeats every year). Regular visits outside it aren't calculated. Either blank = all year.
+const inSeason = date => { const st = settings(), a = st.seasonStart, b = st.seasonEnd; if (!a || !b) return true; const md = String(date).slice(5); return a <= b ? md >= a && md <= b : md >= a || md <= b; };
 const lawnExceptions = c => Array.isArray(c?.exceptions) ? c.exceptions.filter(x => x && x.date) : [];
 // Is `date` one of the lawn's regular visit dates (before skips and moves)?
 function isRegularDate(c, date) {
   if (!lawnRecurs(c) || !date) return false;
   const ws = mondayOf(date);
-  if (addDays(ws, Number(c.day)) !== date) return false;
+  if (addDays(ws, Number(c.day)) !== date || !inSeason(date)) return false;
   return c.frequency === 'weekly' || c.bwGroup === weekGroup(ws);
 }
 // One lawn's visits from `from` to `to` (inclusive), with skips and moves applied: [{ date, original, moved }]
@@ -977,6 +979,9 @@ VIEWS.settings = {
       <label class="field"><span>Default tax rate %</span><input class="inp" id="s_taxRate" type="number" step="0.01" min="0" value="${esc(s.taxRate)}"></label>
       <label class="field"><span>Revenue goal for the year ($)</span><input class="inp" id="s_goalYear" type="number" min="0" step="100" value="${esc(s.goalYear || '')}" placeholder="e.g. 75000"></label>
       <label class="field"><span>Revenue goal per month ($)</span><input class="inp" id="s_goalMonth" type="number" min="0" step="100" value="${esc(s.goalMonth || '')}" placeholder="e.g. 10000"></label>
+      <label class="field"><span>Mowing season starts</span><input class="inp" id="s_seasonStart" type="date" value="${s.seasonStart ? `${new Date().getFullYear()}-${esc(s.seasonStart)}` : ''}"></label>
+      <label class="field"><span>Mowing season ends</span><input class="inp" id="s_seasonEnd" type="date" value="${s.seasonEnd ? `${new Date().getFullYear()}-${esc(s.seasonEnd)}` : ''}"></label>
+      <p class="field wide small muted" style="margin:-4px 0 0">The season repeats every year, so the year doesn't matter. Outside it, the Schedule shows no lawn mowing days. The Lawns tab isn't affected. Leave both blank for all year.</p>
       <label class="field wide"><span>Payment terms (printed on invoices)</span><textarea class="inp" id="s_terms" rows="2">${esc(s.terms)}</textarea></label>
       <label class="field wide"><span>Services you offer (comma separated, used as suggestions)</span><textarea class="inp" id="s_services" rows="3">${esc(s.services)}</textarea></label>
       <div class="field wide"><button class="btn primary" type="submit" style="justify-self:start">Save settings</button></div></form></section>
@@ -1674,7 +1679,8 @@ const LOCK = { entry: '', fails: 0, until: 0, last: Date.now(), busy: false };
 const lockOn = () => !!(S.settings.pin && S.settings.pin.hash);
 const lockMins = () => Number(S.settings.pin?.mins ?? 5);
 async function sha(str) { try { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); } catch (e) { let h = 7; for (const ch of str) h = (h * 31 + ch.charCodeAt(0)) | 0; return 'x' + h; } }
-function touchActive() { LOCK.last = Date.now(); try { sessionStorage.setItem('bnb.lastActive', String(LOCK.last)); } catch (e) {} }
+// Last use is kept in localStorage (not sessionStorage), so closing and reopening the app within the lock time doesn't ask again.
+function touchActive() { LOCK.last = Date.now(); try { localStorage.setItem('bnb.lastActive', String(LOCK.last)); } catch (e) {} }
 function isLocked() { return !$('#lock').hidden; }
 function renderDots() { document.querySelectorAll('#lockDots i').forEach((d, i) => d.classList.toggle('on', i < LOCK.entry.length)); }
 function showLock() { if (!lockOn()) return; if (dlg.open) closeDlg(); LOCK.entry = ''; renderDots(); $('#lockMsg').textContent = 'Enter your passcode'; $('#lock').hidden = false; document.documentElement.style.overflow = 'hidden'; }
@@ -1682,7 +1688,7 @@ function hideLock() { $('#lock').hidden = true; document.documentElement.style.o
 function updateLockBtn() { $('#lockBtn').hidden = !lockOn(); }
 function initLock() {
   updateLockBtn(); if (!lockOn()) return;
-  let last = 0; try { last = Number(sessionStorage.getItem('bnb.lastActive') || 0); } catch (e) {}
+  let last = 0; try { last = Number(localStorage.getItem('bnb.lastActive') || 0); } catch (e) {}
   const m = lockMins();
   if (!last || m === 0 || Date.now() - last > m * 60000) showLock(); else LOCK.last = last;
 }
@@ -1708,14 +1714,14 @@ $('#lock').addEventListener('click', e => { const b = e.target.closest('[data-ke
 document.addEventListener('keydown', e => { if (!isLocked()) return; if (/^[0-9]$/.test(e.key)) { e.preventDefault(); pressKey(e.key); } else if (e.key === 'Backspace') { e.preventDefault(); pressKey('del'); } }, true);
 ['pointerdown', 'keydown', 'scroll'].forEach(ev => document.addEventListener(ev, () => { if (!isLocked() && Date.now() - LOCK.last > 5000) touchActive(); }, { passive: true, capture: true }));
 setInterval(() => { if (lockOn() && !isLocked() && lockMins() > 0 && Date.now() - LOCK.last > lockMins() * 60000) showLock(); }, 15000);
-document.addEventListener('visibilitychange', () => { if (!lockOn() || isLocked()) return; if (document.visibilityState === 'hidden' && lockMins() === 0) showLock(); else if (document.visibilityState === 'visible' && lockMins() > 0 && Date.now() - LOCK.last > lockMins() * 60000) showLock(); });
-const MINS = [[0, 'Every time I leave the app'], [1, 'After 1 minute'], [5, 'After 5 minutes'], [15, 'After 15 minutes'], [60, 'After 1 hour']];
+document.addEventListener('visibilitychange', () => { if (!lockOn() || isLocked()) return; if (document.visibilityState === 'hidden') touchActive(); if (document.visibilityState === 'hidden' && lockMins() === 0) showLock(); else if (document.visibilityState === 'visible' && lockMins() > 0 && Date.now() - LOCK.last > lockMins() * 60000) showLock(); });
+const MINS = [[0, 'Every time I leave the app'], [1, 'After 1 minute'], [5, 'After 5 minutes'], [15, 'After 15 minutes'], [30, 'After 30 minutes'], [60, 'After 1 hour']];
 function pinPanel() {
   const on = lockOn();
   const minsSel = id => `<select class="inp" id="${id}">${MINS.map(([v, l]) => `<option value="${v}" ${lockMins() === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const pinIn = (id, label) => `<label class="field"><span>${label}</span><input class="inp num" id="${id}" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="••••"></label>`;
   return `<section class="panel"><h3>Passcode lock ${on ? '<span class="pill green">On</span>' : '<span class="pill">Off</span>'}</h3>
-    <p class="muted small" style="margin:0 0 12px">${on ? 'The app asks for your 4-digit passcode when you open it and after it sits unused. Use the lock button at the top to lock it right away.' : 'Ask for a 4-digit passcode when the app opens, so someone holding your unlocked phone or laptop can\'t see your business data.'}</p>
+    <p class="muted small" style="margin:0 0 12px">${on ? 'The app asks for your 4-digit passcode when it has been closed or unused for longer than the time you choose. Use the lock button at the top to lock it right away.' : 'Ask for a 4-digit passcode when the app opens, so someone holding your unlocked phone or laptop can\'t see your business data.'}</p>
     ${on && !S.f.pinChange ? `<div class="pinrow"><label class="field" style="width:220px"><span>Lock</span>${minsSel('pinMinsOn')}</label><button class="btn" data-act="pinChange">Change passcode</button><button class="btn" data-act="lockNow">Lock now</button></div>
       <div class="pinrow" style="margin-top:12px">${pinIn('pinCur', 'Current passcode')}<button class="btn danger" data-act="pinOff">Turn passcode off</button></div>`
     : `<div class="pinrow">${on ? pinIn('pinCur', 'Current passcode') : ''}${pinIn('pin1', on ? 'New passcode' : 'Choose a passcode')}${pinIn('pin2', 'Type it again')}<label class="field" style="width:220px"><span>Lock</span>${minsSel('pinMins')}</label><button class="btn primary" data-act="pinSet">${on ? 'Save new passcode' : 'Turn on passcode'}</button>${on ? '<button class="btn" data-act="pinCancel">Cancel</button>' : ''}</div>`}
@@ -1868,7 +1874,7 @@ document.addEventListener('change', e => {
   const k = e.target.dataset?.f; if (!k) return; if (k === 'year') { S.year = Number(e.target.value); renderBody(); return; } S.f[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; renderBody(); });
 document.addEventListener('submit', e => { if (e.target.id !== 'setForm') return; e.preventDefault();
   const v = id => $('#s_' + id).value.trim();
-  const data = Object.assign({}, S.settings, { goalYear: Number(v('goalYear')) || 0, goalMonth: Number(v('goalMonth')) || 0, businessName: v('businessName') || 'B&B CO.', tagline: v('tagline'), phone: v('phone'), email: v('email'), etransfer: v('etransfer'), address: v('address'), hst: v('hst'), taxRate: Number(v('taxRate')) || 0, terms: v('terms'), services: v('services') });
+  const data = Object.assign({}, S.settings, { goalYear: Number(v('goalYear')) || 0, goalMonth: Number(v('goalMonth')) || 0, seasonStart: v('seasonStart').slice(5), seasonEnd: v('seasonEnd').slice(5), businessName: v('businessName') || 'B&B CO.', tagline: v('tagline'), phone: v('phone'), email: v('email'), etransfer: v('etransfer'), address: v('address'), hst: v('hst'), taxRate: Number(v('taxRate')) || 0, terms: v('terms'), services: v('services') });
   S.settings = data; save('settings/business', data); toast('Settings saved'); });
 let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (S.view === 'home') { const el = $('#chart'); if (el) renderBody(); } }, 200); });
 
