@@ -261,24 +261,53 @@ dialog::backdrop{background:rgba(10,20,14,.45)}
 .bedit{display:grid;gap:8px}
 .brow{display:grid;grid-template-columns:92px 92px minmax(0,1fr) 110px 32px;gap:6px;align-items:center}
 @media (max-width:620px){.brow{grid-template-columns:1fr 1fr 32px}.brow [data-bk="title"]{grid-column:1/-1;order:-1}.brow select{grid-column:1/3}}
-/* Schedule: 7 day columns on wide screens, a list grouped by day on narrow ones */
-.sched{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
-.sday{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:8px;min-width:0;display:flex;flex-direction:column;gap:6px;min-height:180px}
+/* Schedule: calendar week on wide screens (time grid + all-day row), list by day on narrow ones */
+.sbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}
+.cal{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.cal-row{display:grid;grid-template-columns:56px repeat(7,minmax(0,1fr))}
+.cal-row > div{border-left:1px solid var(--line);min-width:0}
+.cal-row > div:first-child{border-left:0}
+.cal-head > div{padding:8px 6px 6px;text-align:center;display:grid;justify-items:center;gap:2px}
+.cal-head .dw{font-size:.72rem;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+.cal-head .dn{font-family:var(--f-display);font-size:1.35rem;font-weight:700;line-height:1;width:36px;height:36px;display:grid;place-items:center;border-radius:999px}
+.cal-head .today .dw{color:var(--accent)}
+.cal-head .today .dn{background:var(--accent);color:var(--accent-ink)}
+.cal-head .hrs{font-size:.72rem;color:var(--muted);min-height:1.2em}
+.cal-head .hrs .pill{font-size:.68rem;padding:1px 6px}
+.cal-all{border-top:1px solid var(--line)}
+.cal-all > div{padding:4px;display:grid;gap:3px;align-content:start;min-height:34px;cursor:pointer}
+.cal-all > div:first-child{cursor:default;font-size:.68rem;color:var(--muted);display:flex;align-items:center;justify-content:flex-end;padding-right:8px}
+.cal-body{border-top:1px solid var(--line)}
+.cal-body > div{position:relative;height:var(--calh)}
+.cal-body > .cal-day{background-image:linear-gradient(var(--line) 1px,transparent 1px);background-size:100% var(--hpx);cursor:pointer}
+.cal-body > .cal-day.today{background-color:color-mix(in srgb,var(--accent-soft) 35%,transparent)}
+.cal-hr{position:absolute;right:8px;font-size:.68rem;color:var(--muted);transform:translateY(-50%);white-space:nowrap}
+.cal-ev{position:absolute;box-sizing:border-box;border-radius:6px;border:0;border-left:4px solid var(--c-proj);background:var(--surface-2);color:var(--ink);padding:3px 6px;text-align:left;font:inherit;cursor:pointer;overflow:hidden;line-height:1.2;box-shadow:0 0 0 1px var(--surface)}
+.cal-ev:hover{filter:brightness(.97)}
+.cal-ev b{display:block;font-size:.8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cal-ev span{display:block;font-size:.72rem;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cal-ev.done,.chip.done{opacity:.6}
+.cal-now{position:absolute;left:0;right:0;height:2px;background:var(--bad);pointer-events:none}
+.cal-now::before{content:"";position:absolute;left:-4px;top:-4px;width:10px;height:10px;border-radius:50%;background:var(--bad)}
+.chip{display:block;width:100%;box-sizing:border-box;border:0;border-radius:6px;padding:3px 6px;font:inherit;font-size:.76rem;font-weight:600;text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--surface-2);color:var(--ink);border-left:4px solid var(--c-proj)}
+.chip.mow{background:var(--accent-soft);color:var(--accent);border-left-color:var(--c-mow)}
+.slist{display:none;gap:8px}
+.sday{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:10px;display:grid;gap:6px}
 .sday.today{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
-.sday-h{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 6px;padding:2px 2px 7px;border-bottom:1px solid var(--line)}
-.sday-h b{font-family:var(--f-display);font-size:.95rem}
-.sday-h .muted{font-size:.8rem}
-.sday-none{font-size:.8rem;color:var(--muted);padding:4px 2px}
-.sitem{display:block;width:100%;text-align:left;border:1px solid var(--line);border-left:4px solid var(--c-mow);border-radius:8px;background:var(--surface);padding:6px 8px;cursor:pointer;font:inherit;color:inherit;min-width:0}
-.sitem.job{border-left-color:var(--c-proj)}
-.sitem:hover{background:var(--surface-2)}
-.sitem:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.sitem .t{display:block;font-size:.74rem;font-weight:700;color:var(--muted);letter-spacing:.02em}
-.sitem b{display:block;font-size:.88rem;line-height:1.25;overflow-wrap:anywhere}
-.sitem .m{display:block;font-size:.78rem;color:var(--muted);overflow-wrap:anywhere}
-.sitem.done{opacity:.62}
-.sitem .pill{font-size:.66rem;padding:1px 6px;margin-top:3px;white-space:normal}
-@media (max-width:960px){.sched{grid-template-columns:1fr}.sday{min-height:0}.sday-h{border-bottom:0;padding-bottom:0}.sday.is-empty{flex-direction:row;align-items:center;justify-content:space-between}.sday.is-empty .sday-h{flex:1}}
+.sday-h{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 8px}
+.sday-h b{font-family:var(--f-display);font-size:1rem}
+.sday-none{font-size:.85rem;color:var(--muted)}
+.sitem{display:block;width:100%;text-align:left;border:1px solid var(--line);border-left:4px solid var(--c-proj);border-radius:8px;background:var(--surface);padding:8px 10px;cursor:pointer;font:inherit;color:inherit;min-width:0}
+.sitem.mow{border-left-color:var(--c-mow);background:var(--accent-soft)}
+.sitem.done{opacity:.6}
+.sitem .t{display:block;font-size:.76rem;font-weight:700;color:var(--muted)}
+.sitem b{display:block;font-size:.95rem;overflow-wrap:anywhere}
+.sitem .m{display:block;font-size:.82rem;color:var(--muted);overflow-wrap:anywhere}
+.kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 16px;margin:0}
+.kv dt{font-size:.72rem;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:600;padding-top:2px}
+.kv dd{margin:0;overflow-wrap:anywhere;white-space:pre-line}
+.kv a{color:var(--accent);font-weight:600}
+@media (max-width:960px){.cal{display:none}.slist{display:grid}}
 @media (prefers-reduced-motion: reduce){*{transition:none!important}}
 </style>
 
@@ -670,46 +699,98 @@ function toggleMow(cid, wsArg, silent) {
 }
 
 // ---------- SCHEDULE (view) ----------
-// Read-only week view built on scheduleBetween(): lawn visits (recurring day + exceptions) and jobs with a scheduledDate.
-// Tapping an item opens the existing client or job form. Nothing here writes data.
+// A calendar for the week, built on scheduleBetween(). Jobs with a start time sit in the time grid; jobs without one
+// and "Lawn mowing" (one bar for every lawn due that day) sit in the all-day row. Nothing here writes data:
+// tapping opens a details card, the existing forms, or the job form for a new job.
 const SCHED_FULL_HOURS = 8;   // a day over this many hours is flagged as heavy
+const CAL_HPX = 46;           // pixels per hour in the time grid
 const schedWs = () => S.schedWs || (S.schedWs = mondayOf(today()));
 const fmtHrs = h => `${r2(h)} h`;
-function schedItemHours(it) { if (it.type === 'job') return Number(it.durationHours) || 0; const m = Number(S.clients[it.clientId]?.mowMinutes) || 0; return m / 60; }
-function schedItemHtml(it) {
-  const h = schedItemHours(it);
-  if (it.type === 'lawn') {
-    const c = S.clients[it.clientId] || {};
-    const mowed = !!S.weeks[mondayOf(it.date)]?.entries?.[it.clientId];
-    return `<button type="button" class="sitem${mowed ? ' done' : ''}" data-act="openClient" data-id="${esc(it.clientId)}"><span class="t">${FREQ[c.frequency] || 'Lawn'} lawn</span><b>${esc(c.name || 'Client')}</b>${c.address && c.address !== c.name ? `<span class="m">${esc(c.address)}</span>` : ''}<span class="m">${h ? `${Math.round(h * 60)} min` : 'No time per cut'}</span>${it.moved ? `<span class="pill warn">Moved from ${DOW[(parse(it.original).getDay() + 6) % 7]} ${fmtDate(it.original)}</span>` : ''}${mowed ? '<span class="pill green">Mowed</span>' : ''}</button>`;
+const toMin = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+const fmtClock = min => { min = ((Math.round(min) % 1440) + 1440) % 1440; const h = Math.floor(min / 60), m = min % 60, h12 = h % 12 || 12; return `${h12}${m ? ':' + pad(m) : ''} ${h < 12 ? 'AM' : 'PM'}`; };
+const jobTimeRange = j => { const s0 = toMin(j.startTime); if (s0 == null) return ''; const d = Number(j.durationHours) || 0; return d ? `${fmtClock(s0)} – ${fmtClock(s0 + d * 60)}` : fmtClock(s0); };
+const crewNamesOf = j => jobCrew(j).map(w => S.crew[w]?.name).filter(Boolean).join(', ');
+const lawnMinutes = cid => Number(S.clients[cid]?.mowMinutes) || 0;
+// One week, grouped by day: { date, i, jobs: [[id, job]], lawns: [occurrence], hrs, untimed }
+function schedWeek(ws) {
+  const items = scheduleBetween(ws, addDays(ws, 6));
+  return Array.from({ length: 7 }, (_, i) => {
+    const date = addDays(ws, i), its = items.filter(it => it.date === date);
+    const jobs = its.filter(it => it.type === 'job').map(it => [it.jobId, S.jobs[it.jobId] || {}]).sort((a, b) => (toMin(a[1].startTime) ?? -1) - (toMin(b[1].startTime) ?? -1) || (a[1].clientName || '').localeCompare(b[1].clientName || ''));
+    const lawns = its.filter(it => it.type === 'lawn').sort((a, b) => (S.clients[a.clientId]?.route ?? 1e6) - (S.clients[b.clientId]?.route ?? 1e6) || (S.clients[a.clientId]?.name || '').localeCompare(S.clients[b.clientId]?.name || ''));
+    const hrs = jobs.reduce((a, [, j]) => a + (Number(j.durationHours) || 0), 0) + lawns.reduce((a, l) => a + lawnMinutes(l.clientId) / 60, 0);
+    const untimed = jobs.filter(([, j]) => !(Number(j.durationHours) > 0)).length + lawns.filter(l => !lawnMinutes(l.clientId)).length;
+    return { date, i, jobs, lawns, hrs, untimed };
+  });
+}
+const hrsPill = d => (d.jobs.length || d.lawns.length) ? `<span class="pill${d.hrs > SCHED_FULL_HOURS ? ' warn' : ''}" title="${d.hrs > SCHED_FULL_HOURS ? `Over ${SCHED_FULL_HOURS} hours` : 'Hours planned'}${d.untimed ? ` · ${d.untimed} with no time set` : ''}">${fmtHrs(d.hrs)}${d.untimed ? '+' : ''}</span>` : '';
+const mowLabel = d => `Lawn mowing · ${d.lawns.length} lawn${d.lawns.length === 1 ? '' : 's'}`;
+// Side-by-side lanes for overlapping timed jobs in one day.
+function layoutLanes(evs) {
+  evs.sort((a, b) => a.s - b.s || b.e - a.e);
+  let cluster = [], lanes = [], end = -1;
+  const close = () => cluster.forEach(ev => ev.n = lanes.length);
+  for (const ev of evs) {
+    if (ev.s >= end) { close(); cluster = []; lanes = []; }
+    let k = lanes.findIndex(x => x <= ev.s); if (k < 0) { k = lanes.length; lanes.push(0); }
+    lanes[k] = ev.e; ev.lane = k; cluster.push(ev); end = Math.max(end, ev.e);
   }
-  const j = S.jobs[it.jobId] || {};
-  const crew = it.assignedCrew.map(w => S.crew[w]?.name).filter(Boolean).join(', ');
-  return `<button type="button" class="sitem job${it.done ? ' done' : ''}" data-act="openJob" data-id="${esc(it.jobId)}"><span class="t">${it.startTime ? esc(it.startTime) : 'Any time'}${h ? ` · ${fmtHrs(h)}` : ''}</span><b>${esc(j.clientName || 'Client')}</b><span class="m">${esc(j.service || 'Job')}</span>${crew ? `<span class="m">Crew: ${esc(crew)}</span>` : ''}${it.done ? '<span class="pill green">Done</span>' : ''}</button>`;
+  close(); return evs;
+}
+function calendarHtml(days) {
+  const timed = days.map(d => layoutLanes(d.jobs.filter(([, j]) => toMin(j.startTime) != null).map(([id, j]) => { const st = toMin(j.startTime); return { id, j, s: st, e: st + Math.max(30, (Number(j.durationHours) || 1) * 60) }; })));
+  const all = timed.flat();
+  const h0 = Math.max(0, Math.min(7, ...all.map(ev => Math.floor(ev.s / 60)))), h1 = Math.min(24, Math.max(18, ...all.map(ev => Math.ceil(ev.e / 60))));
+  const H = (h1 - h0) * CAL_HPX, nowD = today(), now = new Date(), nowMin = now.getHours() * 60 + now.getMinutes();
+  const ev = x => { const top = (x.s - h0 * 60) / 60 * CAL_HPX, ht = Math.max(22, (x.e - x.s) / 60 * CAL_HPX - 2), w = 100 / x.n; const crew = crewNamesOf(x.j);
+    return `<button type="button" class="cal-ev${jobDone(x.j) ? ' done' : ''}" data-act="schedJob" data-id="${esc(x.id)}" style="top:${top}px;height:${ht}px;left:calc(${x.lane * w}% + 2px);width:calc(${w}% - 4px)" title="${esc(`${x.j.clientName || ''} · ${x.j.service || ''} · ${jobTimeRange(x.j)}`)}"><b>${esc(x.j.clientName || 'Job')}</b><span>${esc(jobTimeRange(x.j))}</span>${ht > 50 ? `<span>${esc(x.j.service || '')}</span>` : ''}${ht > 68 && crew ? `<span>${esc(crew)}</span>` : ''}</button>`; };
+  return `<div class="cal" style="--hpx:${CAL_HPX}px;--calh:${H}px">
+    <div class="cal-row cal-head"><div></div>${days.map(d => `<div class="${d.date === nowD ? 'today' : ''}"><span class="dw">${DOW[d.i]}</span><span class="dn">${parse(d.date).getDate()}</span><span class="hrs">${hrsPill(d)}</span></div>`).join('')}</div>
+    <div class="cal-row cal-all"><div>All day</div>${days.map(d => `<div data-act="schedNew" data-date="${d.date}" title="Schedule a job on ${DOW_L[d.i]}">${d.lawns.length ? `<button type="button" class="chip mow" data-act="schedLawns" data-date="${d.date}">${mowLabel(d)}</button>` : ''}${d.jobs.filter(([, j]) => toMin(j.startTime) == null).map(([id, j]) => `<button type="button" class="chip${jobDone(j) ? ' done' : ''}" data-act="schedJob" data-id="${esc(id)}" title="${esc(`${j.clientName || ''} · ${j.service || ''}`)}">${esc(j.clientName || 'Job')}${j.service ? ` · ${esc(j.service)}` : ''}</button>`).join('')}</div>`).join('')}</div>
+    <div class="cal-row cal-body"><div>${Array.from({ length: h1 - h0 - 1 }, (_, k) => `<span class="cal-hr" style="top:${(k + 1) * CAL_HPX}px">${fmtClock((h0 + k + 1) * 60)}</span>`).join('')}</div>${days.map((d, k) => `<div class="cal-day${d.date === nowD ? ' today' : ''}" data-act="schedNew" data-date="${d.date}" data-h0="${h0}">${timed[k].map(ev).join('')}${d.date === nowD && nowMin >= h0 * 60 && nowMin <= h1 * 60 ? `<div class="cal-now" style="top:${(nowMin - h0 * 60) / 60 * CAL_HPX}px"></div>` : ''}</div>`).join('')}</div>
+  </div>`;
+}
+function scheduleListHtml(days) {
+  const nowD = today();
+  return `<div class="slist">${days.map(d => { const empty = !d.jobs.length && !d.lawns.length;
+    return `<section class="sday${d.date === nowD ? ' today' : ''}"><div class="sday-h"><span><b>${DOW[d.i]}</b> <span class="muted">${fmtDate(d.date)}</span></span>${empty ? '<span class="sday-none">Nothing scheduled</span>' : hrsPill(d)}</div>
+      ${d.lawns.length ? `<button type="button" class="sitem mow" data-act="schedLawns" data-date="${d.date}"><b>${mowLabel(d)}</b><span class="m">Tap to see which lawns</span></button>` : ''}
+      ${d.jobs.map(([id, j]) => `<button type="button" class="sitem${jobDone(j) ? ' done' : ''}" data-act="schedJob" data-id="${esc(id)}"><span class="t">${esc(jobTimeRange(j) || 'Any time')}${Number(j.durationHours) > 0 && toMin(j.startTime) == null ? ` · ${fmtHrs(j.durationHours)}` : ''}</span><b>${esc(j.clientName || 'Job')}</b><span class="m">${esc(j.service || '')}${(j.address || S.clients[j.clientId]?.address) && (j.address || S.clients[j.clientId]?.address) !== j.clientName ? ` · ${esc(j.address || S.clients[j.clientId]?.address)}` : ''}</span>${crewNamesOf(j) ? `<span class="m">Crew: ${esc(crewNamesOf(j))}</span>` : ''}</button>`).join('')}</section>`; }).join('')}</div>`;
 }
 VIEWS.schedule = {
-  shell: () => `<div class="vhead"><h2>Schedule</h2><div class="toolbar"><button class="btn" data-act="schedPrev" aria-label="Previous week">←</button><button class="btn" data-act="schedToday">This week</button><button class="btn" data-act="schedNext" aria-label="Next week">→</button></div></div>`,
+  shell: () => `<div class="vhead"><h2>Schedule</h2><div class="toolbar"><button class="btn" data-act="schedToday">This week</button><button class="btn" data-act="schedPrev" aria-label="Previous week">←</button><button class="btn" data-act="schedNext" aria-label="Next week">→</button><button class="btn primary" data-act="schedNew">+ Schedule a job</button></div></div>`,
   body() {
-    const ws = schedWs(), we = addDays(ws, 6), cur = mondayOf(today());
-    const items = scheduleBetween(ws, we);
-    // Order within a day: timed jobs by start time, then lawns in route order, then jobs with no time.
-    const rank = it => it.type === 'job' && it.startTime ? 0 : it.type === 'lawn' ? 1 : 2;
-    const route = it => it.type === 'lawn' ? (S.clients[it.clientId]?.route ?? 1e6) : 0;
-    const name = it => (it.type === 'lawn' ? S.clients[it.clientId]?.name : S.jobs[it.jobId]?.clientName) || '';
-    items.sort((a, b) => rank(a) - rank(b) || (a.startTime || '').localeCompare(b.startTime || '') || route(a) - route(b) || name(a).localeCompare(name(b)));
-    const days = Array.from({ length: 7 }, (_, i) => { const date = addDays(ws, i); const list = items.filter(it => it.date === date); return { i, date, list, hrs: list.reduce((a, it) => a + schedItemHours(it), 0), untimed: list.filter(it => !schedItemHours(it)).length }; });
-    const weekHrs = days.reduce((a, d) => a + d.hrs, 0), nLawns = items.filter(it => it.type === 'lawn').length, nJobs = items.length - nLawns;
-    const noDay = Object.values(S.clients).filter(c => c.active !== false && ['weekly', 'biweekly'].includes(c.frequency) && !lawnRecurs(c)).length;
+    const ws = schedWs(), cur = mondayOf(today()), days = schedWeek(ws);
+    const weekHrs = days.reduce((a, d) => a + d.hrs, 0), nJobs = days.reduce((a, d) => a + d.jobs.length, 0), mowDays = days.filter(d => d.lawns.length).length;
     const unsched = upcomingJobs().filter(([, j]) => !jobScheduled(j)).length;
     const rel = ws === cur ? '<span class="pill green">This week</span>' : ws === addDays(cur, 7) ? '<span class="pill">Next week</span>' : ws === addDays(cur, -7) ? '<span class="pill">Last week</span>' : '';
-    const notes = [noDay ? `${noDay} weekly or bi-weekly lawn${noDay === 1 ? ' has' : 's have'} no mowing day (or bi-weekly group), so ${noDay === 1 ? 'it isn\'t' : 'they aren\'t'} shown. Set it on the client.` : '', unsched ? `${unsched} job${unsched === 1 ? ' is' : 's are'} not scheduled yet. <button class="btn sm" data-go="jobs">See jobs</button>` : ''].filter(Boolean);
-    return `<section class="panel"><div class="wk-head"><span class="wk-range">${fmtDate(ws)} – ${fmtDate(we)}</span>${rel}<span class="muted" style="margin-left:auto"><b class="num" style="color:var(--ink)">${fmtHrs(weekHrs)}</b> planned · ${nLawns} lawn${nLawns === 1 ? '' : 's'} · ${nJobs} job${nJobs === 1 ? '' : 's'}</span></div>
-      ${notes.length ? `<div class="small muted" style="margin-top:8px;display:grid;gap:4px">${notes.map(n => `<div>${n}</div>`).join('')}</div>` : ''}</section>
-    <div class="sched">${days.map(d => `<section class="sday${d.date === today() ? ' today' : ''}${d.list.length ? '' : ' is-empty'}" aria-label="${DOW_L[d.i]} ${fmtDate(d.date)}">
-      <div class="sday-h"><span><b>${DOW[d.i]}</b> <span class="muted">${fmtDate(d.date)}</span></span>${d.list.length ? `<span><span class="pill${d.hrs > SCHED_FULL_HOURS ? ' warn' : ''}" title="${d.hrs > SCHED_FULL_HOURS ? `Over ${SCHED_FULL_HOURS} hours` : 'Total hours'}">${fmtHrs(d.hrs)}</span>${d.untimed ? ` <span class="muted" title="Items with no hours or minutes per cut set">+${d.untimed} no time</span>` : ''}</span>` : ''}</div>
-      ${d.list.length ? d.list.map(schedItemHtml).join('') : '<div class="sday-none">Nothing scheduled</div>'}</section>`).join('')}</div>`;
+    return `<div class="sbar"><span class="wk-range">${fmtDate(ws)} – ${fmtDate(addDays(ws, 6))}</span>${rel}<span class="muted small">${nJobs} job${nJobs === 1 ? '' : 's'}${mowDays ? ` · ${mowDays} mowing day${mowDays === 1 ? '' : 's'}` : ''} · ${fmtHrs(weekHrs)} planned</span>${unsched ? `<span class="small muted" style="margin-left:auto">${unsched} job${unsched === 1 ? '' : 's'} not scheduled yet <button class="btn sm" data-go="jobs">See jobs</button></span>` : ''}</div>
+      ${calendarHtml(days)}${scheduleListHtml(days)}`;
   }
 };
+// Details card for a job, opened from the schedule.
+function jobInfoDialog(id) {
+  const j = S.jobs[id]; if (!j) return; const c = S.clients[j.clientId] || {};
+  const addr = j.address || c.address || '', crew = crewNamesOf(j);
+  const when = j.scheduledDate ? `${DOW_L[(parse(j.scheduledDate).getDay() + 6) % 7]}, ${fmtDateY(j.scheduledDate)}${j.startTime ? ` · ${jobTimeRange(j)}` : ''}${Number(j.durationHours) > 0 ? ` (${fmtHrs(j.durationHours)})` : ''}` : 'Not scheduled';
+  const rows = [['When', esc(when)], ['Service', esc(j.service)],
+    ['Address', addr ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}" target="_blank" rel="noopener">${esc(addr)}</a>` : ''],
+    ['Phone', c.phone ? `<a href="tel:${esc(c.phone.replace(/[^\d+]/g, ''))}">${esc(c.phone)}</a>` : ''],
+    ['Email', c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : ''],
+    ['Crew', esc(crew)], ['Price', j.amount !== '' && j.amount != null ? `${money(j.amount)} ${j.paid ? '<span class="pill green">Paid</span>' : '<span class="pill warn">Unpaid</span>'}` : ''],
+    ['Job notes', esc(j.notes)], ['Client notes', esc(c.notes)]].filter(([, v]) => v);
+  openDlg(`${dlgHead(esc(j.clientName || 'Job'))}<div class="dlg-b"><div class="toolbar">${jobDone(j) ? `<span class="pill green">Done ${esc(fmtDate(j.date))}</span>` : '<span class="pill">Not done yet</span>'}</div><dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></div>
+    <div class="dlg-f"><span class="sp"></span>${j.clientId && S.clients[j.clientId] ? `<button type="button" class="btn" data-act="openClient" data-id="${esc(j.clientId)}">Client</button>` : ''}<button type="button" class="btn primary" data-act="openJob" data-id="${esc(id)}">Edit job</button></div>`);
+}
+// The lawns due on one mowing day.
+function lawnDayDialog(date) {
+  const d = schedWeek(mondayOf(date)).find(x => x.date === date); if (!d) return;
+  const doc = S.weeks[mondayOf(date)] || {};
+  openDlg(`${dlgHead(`Lawn mowing · ${DOW_L[d.i]}, ${fmtDate(date)}`)}<div class="dlg-b"><p class="muted small" style="margin:0">${d.lawns.length} lawn${d.lawns.length === 1 ? '' : 's'} in route order${d.lawns.some(l => lawnMinutes(l.clientId)) ? ` · about ${fmtHrs(d.lawns.reduce((a, l) => a + lawnMinutes(l.clientId), 0) / 60)}` : ''}</p>
+    <div class="lawns">${d.lawns.map(l => { const c = S.clients[l.clientId] || {}; const m = lawnMinutes(l.clientId); const mowed = !!doc.entries?.[l.clientId];
+      return `<button type="button" class="lawn" data-act="openClient" data-id="${esc(l.clientId)}" style="grid-template-columns:minmax(0,1fr) auto;text-align:left"><span class="who"><b>${esc(c.name || 'Client')}</b><span>${esc(c.address && c.address !== c.name ? c.address : '')}${m ? `${c.address ? ' · ' : ''}${m} min` : ''}</span></span><span class="toolbar">${l.moved ? `<span class="pill warn">Moved from ${DOW[(parse(l.original).getDay() + 6) % 7]}</span>` : ''}${mowed ? '<span class="pill green">Mowed</span>' : ''}<span aria-hidden="true">›</span></span></button>`; }).join('')}</div></div>
+    <div class="dlg-f"><span class="sp"></span><button type="button" class="btn" data-act="closeDlg">Close</button><button type="button" class="btn primary" data-act="schedLawnsTab" data-date="${date}">Open Lawns tab</button></div>`);
+}
 
 // ---------- JOBS ----------
 VIEWS.jobs = {
@@ -926,7 +1007,7 @@ function jobDialog(id, preset) {
   const j = id ? S.jobs[id] : Object.assign({ date: today(), clientId: '', clientName: '', address: '', service: '', amount: '', paid: false, notes: '', kind: 'project', scheduledDate: '', startTime: '', durationHours: null, assignedCrew: [] }, preset || {});
   const c = S.clients[j.clientId], done = jobDone(j), assigned = jobCrew(j);
   const crewList = Object.entries(S.crew).filter(([w, x]) => x.active !== false || assigned.includes(w)).sort((a, b) => (a[1].name || '').localeCompare(b[1].name || ''));
-  openDlg(`${dlgHead(id ? 'Edit job' : 'Log a job')}<form id="jobForm" class="dlg" style="max-height:none"><div class="dlg-b"><div class="fields">
+  openDlg(`${dlgHead(id ? 'Edit job' : done ? 'Log a job' : 'Schedule a job')}<form id="jobForm" class="dlg" style="max-height:none"><div class="dlg-b"><div class="fields">
     <label class="field wide"><span>Client</span><input class="inp" id="j_client" list="clientList" required value="${esc(c ? clientLabel(c) : j.clientName)}" placeholder="Start typing a name or address">${clientDatalist()}</label>
     <label class="field"><span>Service</span><input class="inp" id="j_service" list="svcList" required value="${esc(j.service)}">${svcDatalist()}</label>
     <label class="field"><span>&nbsp;</span><span class="check"><input type="checkbox" id="j_done" ${done ? 'checked' : ''}> Job is done</span></label>
@@ -942,7 +1023,7 @@ function jobDialog(id, preset) {
     <div class="field wide"><span>Crew on this job</span>${crewList.length ? `<div class="toolbar">${crewList.map(([w, x]) => `<label class="check"><input type="checkbox" data-jcrew="${esc(w)}" ${assigned.includes(w) ? 'checked' : ''}> ${esc(x.name)}</label>`).join('')}</div>` : '<span class="small muted">Add workers on the Crew page to assign them here.</span>'}</div></div>
     ${j.invoiceId ? `<p class="small muted">On invoice ${esc(S.invoices[j.invoiceId]?.number || '')}.</p>` : ''}
     ${id ? confirmBar('Delete this job?', 'delJob', id) : ''}</div>
-    <div class="dlg-f">${id ? '<button type="button" class="btn danger sp" data-act="askConfirm">Delete</button>' : '<span class="sp"></span>'}<button type="button" class="btn" data-act="closeDlg">Cancel</button><button class="btn primary" type="submit">${id ? 'Save' : 'Log job'}</button></div></form>`);
+    <div class="dlg-f">${id ? '<button type="button" class="btn danger sp" data-act="askConfirm">Delete</button>' : '<span class="sp"></span>'}<button type="button" class="btn" data-act="closeDlg">Cancel</button><button class="btn primary" type="submit">${id ? 'Save' : done ? 'Log job' : 'Schedule job'}</button></div></form>`);
   $('#j_client').addEventListener('change', () => { const cid = findClientByLabel($('#j_client').value); if (cid && !$('#j_amount').value && S.clients[cid].mowPrice && /mow/i.test($('#j_service').value)) $('#j_amount').value = S.clients[cid].mowPrice; });
   $('#j_done').addEventListener('change', e => { const d = $('#j_date'); d.disabled = !e.target.checked; d.required = e.target.checked; if (e.target.checked && !d.value) d.value = today(); });
   $('#jobForm').addEventListener('submit', e => { e.preventDefault();
@@ -1663,7 +1744,7 @@ document.addEventListener('click', async e => {
   if (seg) { S.f[seg.dataset.seg] = seg.dataset.v; if (seg.dataset.seg === 'billTab') { S.f.billStatus = 'open'; S.f.owedF = 'all'; } renderShell(); renderBody(); return; }
   const a = e.target.closest('[data-act]'); if (!a) return;
   const act = a.dataset.act, id = a.dataset.id;
-  if (S.readOnly && !['closeDlg', 'openClient', 'openInvoice', 'openQuote', 'docPdf', 'docMsg', 'copyMsg', 'wkPrev', 'wkNext', 'wkToday', 'cancelConfirm', 'lockNow', 'planWeekCur', 'bwGroups', 'more', 'runPdf', 'runMsg', 'priceMsg', 'routeOrder', 'billingRun', 'csvTax'].includes(act)) { toast('This view can read the data but not edit it.', true); return; }
+  if (S.readOnly && !['closeDlg', 'openClient', 'openInvoice', 'openQuote', 'docPdf', 'docMsg', 'copyMsg', 'wkPrev', 'wkNext', 'wkToday', 'cancelConfirm', 'lockNow', 'planWeekCur', 'bwGroups', 'more', 'runPdf', 'runMsg', 'priceMsg', 'routeOrder', 'schedPrev', 'schedNext', 'schedToday', 'schedJob', 'schedLawns', 'schedLawnsTab', 'billingRun', 'csvTax'].includes(act)) { toast('This view can read the data but not edit it.', true); return; }
   switch (act) {
     case 'bwGroups': { const sc = 0; bwDialog(); break; }
     case 'setBw': { const c = clone(S.clients[id]); c.bwGroup = c.bwGroup === a.dataset.g ? '' : a.dataset.g; const body = $('#dlgc .dlg-b'); const st = body ? body.scrollTop : 0; put('clients', id, c); bwDialog(); const nb = $('#dlgc .dlg-b'); if (nb) nb.scrollTop = st; renderBody(); break; }
@@ -1719,6 +1800,13 @@ document.addEventListener('click', async e => {
     case 'schedPrev': S.schedWs = addDays(schedWs(), -7); renderBody(); break;
     case 'schedNext': S.schedWs = addDays(schedWs(), 7); renderBody(); break;
     case 'schedToday': S.schedWs = mondayOf(today()); renderBody(); break;
+    case 'schedJob': jobInfoDialog(id); break;
+    case 'schedLawns': lawnDayDialog(a.dataset.date); break;
+    case 'schedLawnsTab': S.weekStart = mondayOf(a.dataset.date); go('week'); break;
+    case 'schedNew': { // new job, not done yet; dated (and timed) from where the calendar was tapped
+      const date = a.dataset.date || (schedWs() === mondayOf(today()) ? today() : schedWs()); let startTime = '';
+      if (a.dataset.h0 != null) { const y = e.clientY - a.getBoundingClientRect().top; const h = Number(a.dataset.h0) + Math.floor(y / CAL_HPX); if (h >= 0 && h < 24) startTime = `${pad(h)}:00`; }
+      jobDialog(null, { date: '', scheduledDate: date, startTime }); break; }
     case 'wkPrev': S.weekStart = addDays(S.weekStart, -7); renderBody(); break;
     case 'wkNext': S.weekStart = addDays(S.weekStart, 7); renderBody(); break;
     case 'wkToday': S.weekStart = mondayOf(today()); renderBody(); break;
