@@ -487,6 +487,11 @@ const isMowKind = k => k === 'mow' || k === 'mow-import' || k === 'sub';
 const yearOf = s => Number(String(s).slice(0, 4));
 const monthOf = s => Number(String(s).slice(5, 7)) - 1;
 function unpaidEntries() { return revenueEntries().filter(e => !e.paid && e.kind !== 'mow-import'); }
+// Past-season lawn totals with no dates, stored on the client as history: { "2025": { mows, revenue, ... } }.
+// They count only for that year (Overview, client stats, tax summary). Never for the current season.
+function histEntries(c) { const out = []; for (const [k, h] of Object.entries((c && c.history) || {})) if (/^\d{4}$/.test(k) && h && typeof h === 'object') out.push([Number(k), { mows: Number(h.mows) || 0, revenue: Number(h.revenue) || 0 }]); return out; }
+function historyByClient(Y) { const per = {}; for (const [id, c] of Object.entries(S.clients)) for (const [y, h] of histEntries(c)) if (y === Y && h.revenue) per[id] = (per[id] || 0) + h.revenue; return per; }
+const historyRevenue = Y => Object.values(historyByClient(Y)).reduce((a, v) => a + v, 0);
 function clientStats(cid, year) {
   const c = S.clients[cid] || {};
   const es = revenueEntries().filter(e => e.clientId === cid);
@@ -494,6 +499,7 @@ function clientStats(cid, year) {
   let rev = inYear.reduce((a, e) => a + e.amount, 0);
   let mows = inYear.filter(e => e.kind === 'mow').length;
   if (!year || year === 2026) { rev += Number(c.importedMowRevenue) || 0; mows += Number(c.importedMows) || 0; }
+  for (const [y, h] of histEntries(c)) if (!year || year === y) { rev += h.revenue; mows += h.mows; }
   const unpaid = es.filter(e => !e.paid).reduce((a, e) => a + e.amount, 0);
   return { rev, mows, unpaid, entries: es };
 }
@@ -503,7 +509,7 @@ function setEntryPaid(src, paid, invoiceId) {
 }
 function docTotal(d) { const sub = (d.items || []).reduce((a, it) => a + (Number(it.qty) || 0) * (Number(it.rate) || 0), 0); const tax = sub * (Number(d.taxRate) || 0) / 100; return { sub: r2(sub), tax: r2(tax), total: r2(sub + tax) }; }
 function nextNumber(coll, prefix) { let max = 0; for (const d of Object.values(S[coll])) { const m = String(d.number || '').match(/(\d+)$/); if (m) max = Math.max(max, Number(m[1])); } return `${prefix}-${String(max + 1).padStart(4, '0')}`; }
-function years() { const ys = new Set([new Date().getFullYear()]); for (const e of revenueEntries()) if (e.date) ys.add(yearOf(e.date)); for (const e of Object.values(S.expenses)) if (e.date) ys.add(yearOf(e.date)); return [...ys].sort((a, b) => b - a); }
+function years() { const ys = new Set([new Date().getFullYear()]); for (const e of revenueEntries()) if (e.date) ys.add(yearOf(e.date)); for (const e of Object.values(S.expenses)) if (e.date) ys.add(yearOf(e.date)); for (const c of Object.values(S.clients)) for (const [y] of histEntries(c)) ys.add(y); return [...ys].sort((a, b) => b - a); }
 function clientLabel(c) { return c.address && c.address !== c.name ? `${c.name} — ${c.address}` : c.name; }
 function findClientByLabel(v) { v = String(v || '').trim().toLowerCase(); if (!v) return null; for (const [id, c] of Object.entries(S.clients)) if (clientLabel(c).toLowerCase() === v || (c.name || '').toLowerCase() === v) return id; return null; }
 function sortedClients() { return Object.entries(S.clients).sort((a, b) => (a[1].name || '').localeCompare(b[1].name || '')); }
@@ -549,7 +555,8 @@ VIEWS.home = {
     const Y = S.year, now = new Date(), curY = now.getFullYear(), curM = now.getMonth();
     const rev = revenueEntries().filter(e => yearOf(e.date) === Y);
     const exp = Object.values(S.expenses).filter(e => yearOf(e.date) === Y);
-    const revT = rev.reduce((a, e) => a + e.amount, 0), expT = exp.reduce((a, e) => a + (Number(e.amount) || 0), 0);
+    const histPer = historyByClient(Y), histT = Object.values(histPer).reduce((a, v) => a + v, 0);
+    const revT = rev.reduce((a, e) => a + e.amount, 0) + histT, expT = exp.reduce((a, e) => a + (Number(e.amount) || 0), 0);
     const profit = revT - expT, margin = revT ? profit / revT : 0;
     const byM = Array.from({ length: 12 }, () => ({ mow: 0, proj: 0, exp: 0 }));
     rev.forEach(e => { byM[monthOf(e.date)][isMowKind(e.kind) ? 'mow' : 'proj'] += e.amount; });
@@ -563,7 +570,7 @@ VIEWS.home = {
     const delta = lastM ? (thisM - lastM) / lastM : null;
 
     const kpis = `<div class="kpis">
-      <div class="kpi hero"><span class="label">Revenue ${Y}</span><span class="v">${money0(revT)}</span><span class="s">${money0(byM.reduce((a, m) => a + m.mow, 0))} mowing · ${money0(byM.reduce((a, m) => a + m.proj, 0))} projects</span>${settings().goalYear ? `<span class="s">${Math.round(revT / settings().goalYear * 100)}% of ${money0(settings().goalYear)} goal</span><div class="goal"><div style="width:${Math.min(100, revT / settings().goalYear * 100).toFixed(1)}%"></div></div>` : ''}</div>
+      <div class="kpi hero"><span class="label">Revenue ${Y}</span><span class="v">${money0(revT)}</span><span class="s">${money0(byM.reduce((a, m) => a + m.mow, 0) + histT)} mowing · ${money0(byM.reduce((a, m) => a + m.proj, 0))} projects</span>${settings().goalYear ? `<span class="s">${Math.round(revT / settings().goalYear * 100)}% of ${money0(settings().goalYear)} goal</span><div class="goal"><div style="width:${Math.min(100, revT / settings().goalYear * 100).toFixed(1)}%"></div></div>` : ''}</div>
       <div class="kpi"><span class="label">Profit</span><span class="v">${money0(profit)}</span><span class="s">${Math.round(margin * 100)}% margin after ${money0(expT)} expenses</span></div>
       <div class="kpi"><span class="label">${MONTHS_L[mIdx]}</span><span class="v">${money0(thisM)}</span><span class="s">${delta === null ? 'No revenue the month before' : `<b class="${delta >= 0 ? 'up' : 'down'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(Math.round(delta * 100))}%</b> vs ${MONTHS_L[mIdx - 1]}`}</span>${settings().goalMonth ? `<span class="s">${Math.round(thisM / settings().goalMonth * 100)}% of ${money0(settings().goalMonth)} goal</span><div class="goal"><div style="width:${Math.min(100, thisM / settings().goalMonth * 100).toFixed(1)}%"></div></div>` : ''}</div>
       <div class="kpi"><span class="label">Unpaid</span><span class="v ${unpaidT > 0 ? '' : ''}">${money0(unpaidT)}</span><span class="s">${unpaid.length} job${unpaid.length === 1 ? '' : 's'} waiting on payment</span></div>
@@ -575,6 +582,7 @@ VIEWS.home = {
     const per = {};
     for (const e of rev) if (e.clientId) per[e.clientId] = (per[e.clientId] || 0) + e.amount;
     if (Y === 2026) for (const [id, c] of Object.entries(S.clients)) if (c.importedMowRevenue) per[id] = (per[id] || 0) + Number(c.importedMowRevenue);
+    for (const [id, v] of Object.entries(histPer)) per[id] = (per[id] || 0) + v;
     const top = Object.entries(per).sort((a, b) => b[1] - a[1]).slice(0, 8);
     const topMax = top[0]?.[1] || 1;
     const topHtml = top.length ? `<div class="bars">${top.map(([id, v]) => `<div class="bar-row click" data-act="openClient" data-id="${id}" style="cursor:pointer"><span>${esc(S.clients[id]?.name || 'Client')} <span class="muted small">${esc(S.clients[id]?.address && S.clients[id].address !== S.clients[id].name ? S.clients[id].address : '')}</span></span><b class="num">${money0(v)}</b><div class="track"><div class="fill" style="width:${(v / topMax * 100).toFixed(1)}%"></div></div></div>`).join('')}</div>` : `<div class="empty">Revenue by client shows up once you log jobs.</div>`;
@@ -582,6 +590,7 @@ VIEWS.home = {
     // by service
     const svc = {};
     for (const e of rev) { const k = isMowKind(e.kind) ? 'Lawn mowing' : normSvc(e.service); svc[k] = (svc[k] || 0) + e.amount; }
+    if (histT) svc['Lawn mowing'] = (svc['Lawn mowing'] || 0) + histT;
     const svcArr = Object.entries(svc).sort((a, b) => b[1] - a[1]).slice(0, 8); const svcMax = svcArr[0]?.[1] || 1;
     const svcHtml = svcArr.length ? `<div class="bars">${svcArr.map(([k, v]) => `<div class="bar-row"><span>${esc(k)}</span><b class="num">${money0(v)} <span class="muted small">${Math.round(v / (revT || 1) * 100)}%</span></b><div class="track"><div class="fill" style="width:${(v / svcMax * 100).toFixed(1)}%"></div></div></div>`).join('')}</div>` : `<div class="empty">No revenue logged for ${Y} yet.</div>`;
 
@@ -596,7 +605,7 @@ VIEWS.home = {
 
     return `${kpis}
       <section class="panel chart"><h3>Revenue by month <span class="muted">${Y}</span></h3><div id="chart">${chartSvg(byM)}</div>
-      <div class="legend"><span><i style="background:var(--c-mow)"></i>Mowing</span><span><i style="background:var(--c-proj)"></i>Projects &amp; services</span><span><i style="background:var(--c-exp);height:3px;vertical-align:3px"></i>Expenses</span></div></section>
+      <div class="legend"><span><i style="background:var(--c-mow)"></i>Mowing</span><span><i style="background:var(--c-proj)"></i>Projects &amp; services</span><span><i style="background:var(--c-exp);height:3px;vertical-align:3px"></i>Expenses</span></div>${histT ? `<p class="small muted" style="margin:8px 0 0">Plus ${money0(histT)} of ${Y} mowing from your old spreadsheet. It has no dates, so it's in the yearly totals but not in this chart.</p>` : ''}</section>
       <div class="grid2">
         <section class="panel"><h3>Top clients <span class="muted">${Y} revenue</span></h3>${topHtml}</section>
         <section class="panel"><h3>Revenue by service</h3>${svcHtml}</section>
@@ -1017,6 +1026,7 @@ VIEWS.settings = {
     ${pinPanel()}
     <section class="panel"><h3>Back up your data</h3><p class="muted small" style="margin:0 0 10px">Download spreadsheets of everything you've logged. Opens in Excel or Google Sheets.</p><div class="toolbar"><button class="btn" data-act="csvJobs">Jobs &amp; mows (.csv)</button><button class="btn" data-act="csvExpenses">Expenses (.csv)</button><button class="btn" data-act="csvClients">Clients (.csv)</button><button class="btn" data-act="jsonBackup">Full backup (.json)</button>${window.__signOut ? '<button class="btn" data-act="signOut">Sign out</button>' : ''}</div>
       <div style="margin-top:12px"><span class="label">Restore from a full backup</span><div class="toolbar" style="margin-top:6px"><input class="inp" id="restoreFile" type="file" accept="application/json,.json" style="max-width:320px"><button class="btn" data-act="restoreBackup">Restore</button></div><p class="small muted" style="margin:6px 0 0">Adds or replaces records from the backup file. Nothing else is deleted.</p></div></section>
+    <section class="panel"><h3>Import 2025</h3><p class="muted small" style="margin:0 0 10px">One-time import of your 2025 spreadsheet. Temporary, will be removed once it's done.</p><button class="btn" data-go="import2025">Open Import 2025</button></section>
     <p class="small muted" style="text-align:center;margin:16px 0 4px">App version 1.1</p>`; },
   body: () => ''
 };
@@ -1096,6 +1106,7 @@ function clientDialog(id) {
     const es = st.entries.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
     stats = `<div class="statgrid"><div class="stat"><span class="label">All-time revenue</span><b>${money0(st.rev)}</b></div><div class="stat"><span class="label">Mows</span><b>${st.mows}</b></div><div class="stat"><span class="label">Owes</span><b style="color:${st.unpaid > 0 ? 'var(--warn)' : 'inherit'}">${money(st.unpaid)}</b></div><div class="stat"><span class="label">Jobs logged</span><b>${es.length}</b></div></div>
       ${c.importedMows ? `<p class="small muted" style="margin:0">Includes ${c.importedMows} mows (${money0(c.importedMowRevenue)}) carried over from your 2026 spreadsheet.</p>` : ''}
+      ${histEntries(c).filter(([, h]) => h.mows || h.revenue).map(([y, h]) => `<p class="small muted" style="margin:0">Includes ${h.mows} mows (${money0(h.revenue)}) from your ${y} spreadsheet.</p>`).join('')}
       <div class="toolbar">${st.unpaid > 0 ? `<button type="button" class="btn primary sm" data-act="invoiceUnpaid" data-id="${id}">Invoice ${money0(st.unpaid)} unpaid</button>` : ''}<button type="button" class="btn sm" data-act="quoteFor" data-id="${id}">New quote</button><button type="button" class="btn sm" data-act="calcFor" data-id="${id}">Price a job</button><button type="button" class="btn sm" data-act="jobFor" data-id="${id}">Log a job</button></div>`;
     history = es.length ? `<div><span class="label">History</span><div class="tbl-wrap"><table><tbody>${es.slice(0, 40).map(e => `<tr><td class="muted num" style="white-space:nowrap">${fmtDate(e.date)} ${String(e.date).slice(0, 4) !== String(S.year) ? String(e.date).slice(0, 4) : ''}</td><td>${esc(e.service)}</td><td class="r num">${money(e.amount)}</td><td>${e.paid ? '<span class="pill green">Paid</span>' : '<span class="pill warn">Unpaid</span>'}</td></tr>`).join('')}</tbody></table></div></div>` : '';
   }
@@ -1491,7 +1502,7 @@ function rainDay() {
 // ---------- 6. tax summary ----------
 const TAX_LINE = { 'Fuel': 'Fuel costs (except motor vehicles)', 'Labour': 'Salaries, wages and benefits', 'Supplies': 'Supplies', 'Equipment': 'Capital cost allowance (equipment)', 'Equipment maintenance': 'Maintenance and repairs', 'Vehicle': 'Motor vehicle expenses', 'Marketing': 'Advertising', 'Insurance': 'Insurance', 'Dump fees': 'Other expenses', 'Phone & software': 'Telephone and utilities', 'Other': 'Other expenses' };
 function taxData(Y) {
-  const rev = revenueEntries().filter(e => yearOf(e.date) === Y).reduce((a, e) => a + e.amount, 0);
+  const rev = revenueEntries().filter(e => yearOf(e.date) === Y).reduce((a, e) => a + e.amount, 0) + historyRevenue(Y);
   const hst = Object.values(S.invoices).filter(d => yearOf(d.date) === Y).reduce((a, d) => a + docTotal(d).tax, 0);
   const lines = {}; for (const x of Object.values(S.expenses)) if (yearOf(x.date) === Y) { const k = TAX_LINE[x.category] || 'Other expenses'; lines[k] = (lines[k] || 0) + (Number(x.amount) || 0); }
   const exp = Object.values(lines).reduce((a, v) => a + v, 0);
@@ -1771,6 +1782,343 @@ async function pinOff() {
   const data = clone(S.settings); delete data.pin; S.settings = data; save('settings/business', data); updateLockBtn(); renderShell(); toast('Passcode is off');
 }
 document.addEventListener('change', e => { if (e.target.id === 'pinMinsOn' && lockOn()) { const data = Object.assign({}, S.settings, { pin: Object.assign({}, S.settings.pin, { mins: Number(e.target.value) }) }); S.settings = data; save('settings/business', data); touchActive(); toast('Saved'); } });
+
+// ---------- IMPORT 2025 (temporary) ----------
+// One-off screen (Settings → Import 2025). Reads the cleaned 2025 spreadsheet in the browser with SheetJS and adds
+// clients, jobs, expenses, quotes and each client's 2025 lawn totals (client.history["2025"]). The file itself is never uploaded.
+// Every record it creates is tagged importBatch: '2025-sheet', so "Undo import" removes exactly those.
+// To remove this screen later: delete this whole section and the "Import 2025" panel in VIEWS.settings.
+// client.history and the code that reports it (histEntries etc.) are permanent and stay.
+const IMP_BATCH = '2025-sheet', IMP_YEAR = '2025';
+const IMP_EXPECT = { mow: 2315000, job: 2466840, exp: 1227215 }; // in cents
+const IMP_XLSX = { src: 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js', sri: 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT' };
+const IMP = { backedUp: false, busy: false, fileName: '', p: null, err: '', anyway: false, done: '', undoAsk: false };
+let impLib = null;
+function impLoadXlsx() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  return impLib || (impLib = new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = IMP_XLSX.src; s.integrity = IMP_XLSX.sri; s.crossOrigin = 'anonymous';
+    s.onload = () => window.XLSX ? res(window.XLSX) : rej(new Error('missing'));
+    s.onerror = () => { impLib = null; s.remove(); rej(new Error('load')); };
+    document.head.appendChild(s);
+  }));
+}
+
+// matching keys: ignore case, punctuation, extra spaces, the city part of an address, and street-type words (Rd, Ave, Dr…)
+const impText = v => String(v ?? '').replace(/\s+/g, ' ').trim();
+const impName = v => impText(v).toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+const IMP_STREET = new Set(['rd', 'road', 'ave', 'av', 'avenue', 'dr', 'drive', 'st', 'street', 'cres', 'crescent', 'cr', 'crt', 'ct', 'court', 'blvd', 'boulevard', 'pl', 'place', 'ln', 'lane', 'cir', 'circle', 'terr', 'terrace', 'ter', 'pkwy', 'parkway', 'trl', 'trail', 'way', 'gate', 'gt', 'sq', 'square', 'hts', 'heights', 'grv', 'grove', 'gdns', 'gardens', 'pk', 'park', 'hwy', 'highway', 'line', 'sideroad']);
+const IMP_DIR = { east: 'e', west: 'w', north: 'n', south: 's' };
+function impAddr(v) {
+  const t = impText(v).split(',')[0].toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(' ').filter(Boolean).map(w => IMP_DIR[w] || w);
+  const out = []; for (const w of t) { if (IMP_STREET.has(w) && out.some(x => /[a-z]/.test(x))) continue; out.push(w); }
+  return out.join(' ');
+}
+function impMoney(v) { // → cents, null when blank, NaN when unreadable
+  if (typeof v === 'number') return Math.round(v * 100);
+  let s = impText(v); if (!s) return null;
+  const neg = /^\(.*\)$/.test(s) || s.startsWith('-'); s = s.replace(/[$,\s()\-]/g, '');
+  if (!/^\d*\.?\d+$/.test(s)) return NaN;
+  return Math.round(Number(s) * 100) * (neg ? -1 : 1);
+}
+function impDate(v, XLSX) {
+  const p2 = n => String(n).padStart(2, '0');
+  if (typeof v === 'number' && v > 0) { const d = XLSX.SSF.parse_date_code(v); return d ? `${d.y}-${p2(d.m)}-${p2(d.d)}` : ''; }
+  if (v instanceof Date && !isNaN(v)) return ymd(v);
+  const s = impText(v); if (!s) return ''; let m;
+  if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return `${m[1]}-${p2(m[2])}-${p2(m[3])}`;
+  if ((m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/))) return `${m[3]}-${p2(m[1])}-${p2(m[2])}`;
+  const t = Date.parse(s); if (!isNaN(t) && /\d{4}/.test(s)) return ymd(new Date(t));
+  return '';
+}
+function impFreq(v) {
+  const s = impText(v).toLowerCase();
+  if (/bi|every (2|two|other)|2 ?w/.test(s)) return 'biweekly';
+  if (/week/.test(s)) return 'weekly';
+  if (/month/.test(s)) return 'monthly';
+  if (/call|request|as needed/.test(s)) return 'oncall';
+  return '';
+}
+const IMP_QSTATUS = { draft: 'draft', sent: 'sent', accepted: 'accepted', declined: 'declined', expired: 'expired', 'no reply': 'expired' };
+
+// read one tab: headers on row 3 (searched in the first rows to be safe), data below, skip blank and "Total" rows
+function impTab(XLSX, wb, tab, cols, problems) {
+  const name = wb.SheetNames.find(n => n.trim().toLowerCase() === tab.toLowerCase());
+  if (!name) { problems.push({ bad: true, msg: `The file has no "${tab}" tab.` }); return []; }
+  const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' });
+  const want = Object.entries(cols); // key → [header names]
+  const find = r => { const idx = {}; const hs = (rows[r] || []).map(h => impText(h).toLowerCase()); for (const [k, names] of want) { const i = hs.findIndex(h => names.some(n => h === n.toLowerCase())); if (i < 0) return null; idx[k] = i; } return idx; };
+  let hr = 2, idx = find(2);
+  if (!idx) for (let r = 0; r < Math.min(8, rows.length) && !idx; r++) { idx = find(r); hr = r; }
+  if (!idx) { problems.push({ bad: true, msg: `"${tab}": couldn't find the column headers (${want.map(([, n]) => n[0]).join(', ')}) on row 3.` }); return []; }
+  const out = [];
+  for (let r = hr + 1; r < rows.length; r++) {
+    const row = rows[r]; if (!row || row.every(c => impText(c) === '')) continue;
+    const first = row.map(impText).find(Boolean) || ''; if (/^totals?\b/i.test(first)) continue;
+    const o = { row: r + 1 }; for (const [k, i] of Object.entries(idx)) o[k] = row[i]; out.push(o);
+  }
+  return out;
+}
+
+function impParse(XLSX, wb) {
+  const problems = [];
+  const H = (...n) => n;
+  const T = {
+    clients: impTab(XLSX, wb, 'Clients', { name: H('Name'), address: H('Address'), phone: H('Phone'), via: H('Contact via'), appears: H('Appears in'), note: H('Note') }, problems),
+    lawns: impTab(XLSX, wb, 'Lawns 2025', { client: H('Client'), address: H('Address'), phone: H('Phone'), via: H('Contact via'), freq: H('Frequency'), price: H('Price per mow'), front: H('Front-only price'), mows: H('Mows in 2025'), rev: H('Mowing revenue 2025'), note: H('Note') }, problems),
+    jobs: impTab(XLSX, wb, 'Jobs 2025', { date: H('Date done'), client: H('Client'), address: H('Address'), service: H('Service'), crew: H('Crew'), type: H('Type'), amount: H('Amount'), original: H('Original'), note: H('Note') }, problems),
+    exps: impTab(XLSX, wb, 'Expenses 2025', { date: H('Date'), cat: H('Category (HQ)', 'Category'), desc: H('Description'), amount: H('Amount'), note: H('Note') }, problems),
+    quotes: impTab(XLSX, wb, 'Quotes 2025', { client: H('Client'), address: H('Address'), service: H('Service'), status: H('Status (HQ)'), old: H('Status in old sheet'), amount: H('Quote amount'), sched: H('Scheduled'), note: H('Note') }, problems)
+  };
+  const P = { problems, sc: [], lawns: [], jobs: [], exps: [], quotes: [], tot: { mow: 0, job: 0, exp: 0, quote: 0 } };
+  const byKey = new Map();
+  const addSc = (name, address, extra) => { const sc = Object.assign({ name: impText(name), address: impText(address), phone: '', via: '', note: '', appears: '', from: [] }, extra); sc.key = impName(sc.name) + '|' + impAddr(sc.address); P.sc.push(sc); byKey.set(sc.key, P.sc.length - 1); return P.sc.length - 1; };
+  for (const r of T.clients) {
+    if (!impText(r.name)) { problems.push({ msg: `Clients row ${r.row}: no name, skipped.` }); continue; }
+    const k = impName(r.name) + '|' + impAddr(r.address);
+    if (byKey.has(k)) { problems.push({ msg: `Clients row ${r.row}: ${impText(r.name)} is listed twice; used the first row.` }); continue; }
+    addSc(r.name, r.address, { phone: impText(r.phone), via: impText(r.via), note: impText(r.note), appears: impText(r.appears), from: ['Clients'] });
+  }
+  // rows on the other tabs point at a client by name + address
+  const scFor = (name, address, tab, row, phone) => {
+    if (!impText(name)) return -1;
+    const k = impName(name) + '|' + impAddr(address);
+    if (byKey.has(k)) return byKey.get(k);
+    if (!impText(address)) { const same = P.sc.map((s, i) => [s, i]).filter(([s]) => impName(s.name) === impName(name)); if (same.length === 1) { byKey.set(k, same[0][1]); return same[0][1]; } }
+    problems.push({ msg: `${tab} row ${row}: ${impText(name)}${impText(address) ? ` (${impText(address)})` : ''} isn't on the Clients tab, so it's treated as its own client.` });
+    return addSc(name, address, { phone: impText(phone), from: [tab] });
+  };
+  const money = (v, tab, row, col, req) => { const c = impMoney(v); if (c === null) { if (req) problems.push({ bad: true, msg: `${tab} row ${row}: ${col} is blank.` }); return 0; } if (isNaN(c)) { problems.push({ bad: true, msg: `${tab} row ${row}: ${col} "${impText(v)}" isn't a number.` }); return 0; } return c; };
+  const date = (v, tab, row, col) => { const d = impDate(v, XLSX); if (!d) problems.push({ bad: true, msg: `${tab} row ${row}: ${col} "${impText(v)}" isn't a date.` }); else if (!d.startsWith(IMP_YEAR)) problems.push({ msg: `${tab} row ${row}: ${col} ${d} isn't in ${IMP_YEAR}.` }); return d; };
+
+  for (const r of T.lawns) {
+    const sc = scFor(r.client, r.address, 'Lawns 2025', r.row, r.phone);
+    if (sc < 0) { problems.push({ bad: true, msg: `Lawns 2025 row ${r.row}: no client name.` }); continue; }
+    const l = { row: r.row, sc, freq: impFreq(r.freq), freqText: impText(r.freq), price: money(r.price, 'Lawns 2025', r.row, 'Price per mow'), front: money(r.front, 'Lawns 2025', r.row, 'Front-only price'), mows: Number(impText(r.mows)) || 0, rev: money(r.rev, 'Lawns 2025', r.row, 'Mowing revenue 2025'), note: impText(r.note) };
+    if (impText(r.mows) && isNaN(Number(impText(r.mows)))) problems.push({ bad: true, msg: `Lawns 2025 row ${r.row}: Mows in 2025 "${impText(r.mows)}" isn't a number.` });
+    if (P.sc[sc].from.indexOf('Lawns') < 0) P.sc[sc].from.push('Lawns');
+    if (!P.sc[sc].via && impText(r.via)) P.sc[sc].via = impText(r.via);
+    P.lawns.push(l); P.tot.mow += l.rev;
+  }
+  for (const r of T.jobs) {
+    const sc = scFor(r.client, r.address, 'Jobs 2025', r.row);
+    const type = impText(r.type) || 'Job';
+    const j = { row: r.row, sc, name: impText(r.client), address: impText(r.address), date: date(r.date, 'Jobs 2025', r.row, 'Date done'), service: impText(r.service), crew: impText(r.crew), type, amount: money(r.amount, 'Jobs 2025', r.row, 'Amount', true), original: impText(r.original), note: impText(r.note) };
+    if (!/^(job|tip|other)$/i.test(type)) problems.push({ msg: `Jobs 2025 row ${r.row}: Type "${type}" isn't Job, Tip or Other. It's still counted as revenue.` });
+    if (sc >= 0 && P.sc[sc].from.indexOf('Jobs') < 0) P.sc[sc].from.push('Jobs');
+    P.jobs.push(j); P.tot.job += j.amount;
+  }
+  for (const r of T.exps) {
+    const catIn = impText(r.cat); const cat = EXP_CATS.find(c => c.toLowerCase() === catIn.toLowerCase());
+    if (!cat) problems.push({ msg: `Expenses 2025 row ${r.row}: category "${catIn}" isn't one of HQ's, so it goes under Other.` });
+    const x = { row: r.row, date: date(r.date, 'Expenses 2025', r.row, 'Date'), cat: cat || 'Other', desc: impText(r.desc), amount: money(r.amount, 'Expenses 2025', r.row, 'Amount', true), note: impText(r.note) };
+    P.exps.push(x); P.tot.exp += x.amount;
+  }
+  for (const r of T.quotes) {
+    const sc = scFor(r.client, r.address, 'Quotes 2025', r.row);
+    const st = IMP_QSTATUS[impText(r.status).toLowerCase()];
+    if (!st) problems.push({ msg: `Quotes 2025 row ${r.row}: status "${impText(r.status)}" isn't an HQ status, so it's saved as Draft.` });
+    const schedDate = impDate(r.sched, XLSX);
+    const q = { row: r.row, sc, name: impText(r.client), address: impText(r.address), service: impText(r.service), status: st || 'draft', old: impText(r.old), amount: money(r.amount, 'Quotes 2025', r.row, 'Quote amount'), sched: schedDate || impText(r.sched), schedDate, note: impText(r.note) };
+    if (sc >= 0 && P.sc[sc].from.indexOf('Quotes') < 0) P.sc[sc].from.push('Quotes');
+    P.quotes.push(q); P.tot.quote += q.amount;
+  }
+  // suggest an HQ client for each sheet client
+  const hq = Object.entries(S.clients).filter(([, c]) => c.importBatch !== IMP_BATCH).map(([id, c]) => ({ id, n: impName(c.name), a: impAddr(c.address) }));
+  P.choice = []; P.why = [];
+  P.sc.forEach((s, i) => {
+    const n = impName(s.name), a = impAddr(s.address);
+    const exact = hq.filter(h => h.n === n && h.a === a);
+    const nameOk = hq.filter(h => h.n === n && (!h.a || !a));
+    const nameDiff = hq.filter(h => h.n === n && h.a && a && h.a !== a);
+    const addrOnly = a ? hq.filter(h => h.a === a && h.n !== n) : [];
+    let pick = 'new', why = 'new', sug = [];
+    if (exact.length) { pick = exact[0].id; why = exact.length > 1 ? 'check' : 'match'; sug = exact; if (exact.length > 1) s.reason = `${exact.length} HQ clients have this name and address.`; }
+    else if (nameOk.length) { pick = nameOk[0].id; why = nameOk.length > 1 ? 'check' : 'match'; sug = nameOk; s.reason = nameOk.length > 1 ? `${nameOk.length} HQ clients have this name.` : 'Same name; one of the two has no address.'; }
+    else if (nameDiff.length) { pick = nameDiff[0].id; why = 'check'; sug = nameDiff; s.reason = 'Same name, different address. Is it the same client?'; }
+    else if (addrOnly.length) { pick = addrOnly[0].id; why = 'check'; sug = addrOnly; s.reason = 'Same address, different name. Is it the same household?'; }
+    s.sug = sug.map(h => h.id); P.choice[i] = pick; P.why[i] = why;
+  });
+  return P;
+}
+
+// what's already in HQ from an earlier run
+function impTagged() {
+  const t = { jobs: [], expenses: [], quotes: [], clientsNew: [], clientsHist: [] };
+  for (const c of ['jobs', 'expenses', 'quotes']) for (const [id, d] of Object.entries(S[c])) if (d && d.importBatch === IMP_BATCH) t[c].push(id);
+  for (const [id, c] of Object.entries(S.clients)) { if (c.importBatch === IMP_BATCH) t.clientsNew.push(id); else if (c.history?.[IMP_YEAR]?.importBatch === IMP_BATCH) t.clientsHist.push(id); }
+  t.total = t.jobs.length + t.expenses.length + t.quotes.length + t.clientsNew.length + t.clientsHist.length;
+  return t;
+}
+
+// the plan for the current matches
+function impPlan(P) {
+  const tgt = P.sc.map((s, i) => P.choice[i]);
+  const used = new Set(); P.lawns.forEach(l => used.add(l.sc)); P.jobs.forEach(j => j.sc >= 0 && used.add(j.sc)); P.quotes.forEach(q => q.sc >= 0 && used.add(q.sc));
+  const nNew = tgt.filter(t => t === 'new').length, nMatch = tgt.length - nNew;
+  const lawnN = P.lawns.reduce((a, l) => a + l.mows, 0);
+  const counts = { clients: Object.keys(S.clients).length + nNew, jobs: Object.keys(S.jobs).length + P.jobs.length, expenses: Object.keys(S.expenses).length + P.exps.length, quotes: Object.keys(S.quotes).length + P.quotes.length };
+  const over = Object.entries(counts).filter(([, n]) => n > 1000).map(([k]) => k);
+  return { tgt, nNew, nMatch, lawnN, over };
+}
+
+function impRun() {
+  const P = IMP.p; if (!P || IMP.busy) return;
+  const tag = impTagged();
+  if (tag.total) { toast('This import has already been run. Undo it first if you want to run it again.', true); return; }
+  if (!IMP.backedUp) { toast('Download the backup first.', true); return; }
+  if (P.problems.some(x => x.bad)) { toast('Fix the problems in the file first.', true); return; }
+  const ok = P.tot.mow === IMP_EXPECT.mow && P.tot.job === IMP_EXPECT.job && P.tot.exp === IMP_EXPECT.exp;
+  if (!ok && !IMP.anyway) { toast('The totals don\'t match. Tick "Import anyway" if that\'s expected.', true); return; }
+  IMP.busy = true;
+  const plan = impPlan(P); const ids = []; const filled = {}; const hist = {};
+  const c = n => r2(n / 100);
+  // clients
+  P.sc.forEach((s, i) => {
+    if (plan.tgt[i] === 'new') { ids[i] = uid('c'); return; }
+    ids[i] = plan.tgt[i];
+    const cur = S.clients[ids[i]] || {}; const f = filled[ids[i]] || (filled[ids[i]] = {});
+    if (!impText(cur.phone) && s.phone && !f.phone) f.phone = s.phone;
+    if (!impText(cur.address) && s.address && !f.address) f.address = s.address;
+  });
+  for (const l of P.lawns) { const id = ids[l.sc]; const h = hist[id] || (hist[id] = { mows: 0, revenue: 0, frequency: '', mowPrice: 0, frontPrice: 0, importBatch: IMP_BATCH }); h.mows += l.mows; h.revenue = r2(h.revenue + c(l.rev)); if (l.freq && !h.frequency) h.frequency = l.freq; if (l.price && !h.mowPrice) h.mowPrice = c(l.price); if (l.front && !h.frontPrice) h.frontPrice = c(l.front); }
+  const written = new Set(), skipped = [];
+  P.sc.forEach((s, i) => {
+    const id = ids[i]; if (written.has(id)) return; written.add(id);
+    if (plan.tgt[i] === 'new') {
+      const h = hist[id]; const lawnNote = P.lawns.filter(l => l.sc === i && l.note).map(l => l.note);
+      const d = { name: s.name, address: s.address, phone: s.phone, email: '', source: s.via, frequency: 'none', mowPrice: h ? h.mowPrice : 0, frontPrice: h ? h.frontPrice : 0, active: true, notes: [s.note, ...lawnNote].filter(Boolean).join('\n'), createdAt: today(), importBatch: IMP_BATCH };
+      if (h) d.history = { [IMP_YEAR]: h };
+      put('clients', id, d);
+    } else {
+      const f = filled[id] || {}; let h = hist[id];
+      const d = clone(S.clients[id]);
+      if (h && d.history?.[IMP_YEAR]) { skipped.push(d.name); h = null; } // 2025 totals typed in by hand: leave them alone
+      if (!h && !f.phone && !f.address) return;
+      if (f.phone) d.phone = f.phone; if (f.address) d.address = f.address;
+      d.history = Object.assign({}, d.history || {}, { [IMP_YEAR]: Object.assign(h || { mows: 0, revenue: 0, importBatch: IMP_BATCH }, (f.phone || f.address) ? { filled: f } : {}) });
+      put('clients', id, d);
+    }
+  });
+  const who = (sc, name, address) => { if (sc < 0) return { clientId: '', clientName: name, address }; const cl = S.clients[ids[sc]] || {}; return { clientId: ids[sc], clientName: cl.name || P.sc[sc].name, address: cl.address || P.sc[sc].address }; };
+  // jobs
+  for (const j of P.jobs) {
+    const type = j.type.toLowerCase();
+    const notes = [type !== 'job' ? `Type: ${j.type}` : '', j.crew ? `Crew: ${j.crew}` : '', j.original && impMoney(j.original) !== j.amount ? `Original: ${j.original}` : '', j.note].filter(Boolean).join('\n');
+    put('jobs', uid('j'), Object.assign({ date: j.date }, who(j.sc, j.name, j.address), { service: j.service || (type === 'tip' ? 'Tip' : 'Other'), amount: c(j.amount), hours: null, paid: true, notes, kind: 'project', invoiceId: '', scheduledDate: '', startTime: '', durationHours: null, assignedCrew: [], importBatch: IMP_BATCH }));
+  }
+  // expenses
+  for (const x of P.exps) put('expenses', uid('e'), { date: x.date, category: x.cat, description: [x.desc, x.note].filter(Boolean).join(' — '), amount: c(x.amount), importBatch: IMP_BATCH });
+  // quotes, numbered after the last existing quote
+  let qn = Number(nextNumber('quotes', 'Q').match(/(\d+)$/)[1]);
+  for (const q of P.quotes) {
+    const notes = [q.note, q.old ? `Status in old sheet: ${q.old}` : '', q.sched ? `Scheduled: ${q.schedDate ? fmtDateY(q.schedDate) : q.sched}` : ''].filter(Boolean).join('\n');
+    put('quotes', uid('q'), Object.assign({ number: `Q-${String(qn++).padStart(4, '0')}`, date: q.schedDate && q.schedDate.startsWith(IMP_YEAR) ? q.schedDate : `${IMP_YEAR}-12-31`, validDays: 30 }, who(q.sc, q.name, q.address), { items: [{ desc: q.service || 'Quote', qty: 1, rate: c(q.amount) }], taxRate: 0, notes, status: q.status, campaign: '', importBatch: IMP_BATCH }));
+  }
+  IMP.busy = false; IMP.undoAsk = false;
+  IMP.done = `Imported ${plan.nNew} new client${plan.nNew === 1 ? '' : 's'}, 2025 lawn totals for ${Object.keys(hist).length} client${Object.keys(hist).length === 1 ? '' : 's'}, ${P.jobs.length} jobs, ${P.exps.length} expenses and ${P.quotes.length} quotes.`;
+  if (skipped.length) IMP.done += ` ${skipped.join(', ')} already had 2025 totals, so they weren't changed.`;
+  toast('2025 import saved'); renderBody();
+}
+
+function impUndo() {
+  const t = impTagged(); let kept = 0, keptJobs = 0;
+  for (const id of t.jobs) { if (S.jobs[id].invoiceId) { keptJobs++; continue; } del('jobs', id); }
+  for (const id of t.expenses) del('expenses', id);
+  for (const id of t.quotes) del('quotes', id);
+  const used = id => Object.values(S.jobs).some(j => j.clientId === id) || Object.values(S.quotes).some(q => q.clientId === id) || Object.values(S.invoices).some(d => d.clientId === id) || Object.values(S.weeks).some(w => w.entries && w.entries[id]);
+  for (const id of t.clientsNew) {
+    if (!used(id)) { del('clients', id); continue; }
+    kept++; const d = clone(S.clients[id]); delete d.importBatch; if (d.history) { delete d.history[IMP_YEAR]; if (!Object.keys(d.history).length) delete d.history; } put('clients', id, d);
+  }
+  for (const id of t.clientsHist) {
+    const d = clone(S.clients[id]); const h = d.history[IMP_YEAR];
+    if (h.importBatch !== IMP_BATCH) continue;
+    const f = h.filled || {}; if (f.phone && d.phone === f.phone) d.phone = ''; if (f.address && d.address === f.address) d.address = '';
+    delete d.history[IMP_YEAR]; if (!Object.keys(d.history).length) delete d.history;
+    put('clients', id, d);
+  }
+  IMP.undoAsk = false;
+  IMP.done = `Import undone.${kept ? ` Kept ${kept} imported client${kept === 1 ? '' : 's'} you've since used (their 2025 totals were removed).` : ''}${keptJobs ? ` Kept ${keptJobs} imported job${keptJobs === 1 ? '' : 's'} that ${keptJobs === 1 ? 'is' : 'are'} on an invoice.` : ''}`;
+  toast('2025 import removed'); renderBody();
+}
+
+VIEWS.import2025 = {
+  shell: () => `<div class="vhead"><h2>Import 2025</h2><div class="toolbar"><button class="btn" data-go="settings">Back to Settings</button></div></div>
+    <section class="panel"><h3>1. Back up first</h3><p class="small muted" style="margin:0 0 10px">Saves everything in HQ (except receipt photos) as one file on this device. If anything goes wrong you can put it back with Settings → Restore.</p>
+      <button class="btn primary" data-imp="backup">Download backup</button> <span id="impBk" class="small">${IMP.backedUp ? '✓ Backup downloaded' : ''}</span></section>
+    <section class="panel"><h3>2. Choose the 2025 spreadsheet</h3><p class="small muted" style="margin:0 0 10px">The file is read here on this device. Nothing is saved until you press Import.</p>
+      <input class="inp" id="impFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="max-width:360px"></section>`,
+  body() {
+    const t = impTagged(); const P = IMP.p; const out = [];
+    if (IMP.done) out.push(`<section class="panel"><p style="margin:0"><b>${esc(IMP.done)}</b></p></section>`);
+    if (t.total) out.push(`<section class="panel"><h3>Already imported</h3><p class="small" style="margin:0 0 10px">HQ already has ${t.clientsNew.length} clients, ${t.clientsHist.length} existing clients with 2025 totals, ${t.jobs.length} jobs, ${t.expenses.length} expenses and ${t.quotes.length} quotes from this import, so it won't run again.</p>
+      ${IMP.undoAsk ? `<div class="toolbar"><span class="small">Delete exactly those records?</span><button class="btn danger" data-imp="undoYes">Yes, undo the import</button><button class="btn" data-imp="undoNo">Cancel</button></div>` : '<button class="btn" data-imp="undo">Undo import</button>'}</section>`);
+    if (IMP.err) out.push(`<section class="panel"><p style="margin:0;color:var(--bad)">${esc(IMP.err)}</p></section>`);
+    if (IMP.busy && !P) out.push(`<section class="panel"><p class="muted" style="margin:0">Reading the file…</p></section>`);
+    if (!P) return out.join('');
+    const plan = impPlan(P); const bad = P.problems.filter(x => x.bad), warn = P.problems.filter(x => !x.bad);
+    const chk = (got, exp) => got === exp ? '<span class="pill green">✓ matches</span>' : `<span class="pill bad">✗ expected ${money(exp / 100)}</span>`;
+    const allOk = P.tot.mow === IMP_EXPECT.mow && P.tot.job === IMP_EXPECT.job && P.tot.exp === IMP_EXPECT.exp;
+    out.push(`<section class="panel"><h3>3. Check the totals <span class="muted">${esc(IMP.fileName)}</span></h3><div class="tbl-wrap"><table><tbody>
+      <tr><td>Mowing revenue 2025</td><td class="r num"><b>${money(P.tot.mow / 100)}</b></td><td>${chk(P.tot.mow, IMP_EXPECT.mow)}</td><td class="muted small">${plan.lawnN} mows, ${P.lawns.length} lawns</td></tr>
+      <tr><td>Job revenue 2025</td><td class="r num"><b>${money(P.tot.job / 100)}</b></td><td>${chk(P.tot.job, IMP_EXPECT.job)}</td><td class="muted small">${P.jobs.length} jobs, tips and other</td></tr>
+      <tr><td>Expenses 2025</td><td class="r num"><b>${money(P.tot.exp / 100)}</b></td><td>${chk(P.tot.exp, IMP_EXPECT.exp)}</td><td class="muted small">${P.exps.length} expenses</td></tr>
+      <tr><td>Quotes</td><td class="r num">${money(P.tot.quote / 100)}</td><td></td><td class="muted small">${P.quotes.length} quotes, numbered from ${esc(nextNumber('quotes', 'Q'))}</td></tr>
+      <tr><td>Clients</td><td class="r num">${P.sc.length}</td><td></td><td class="muted small">${plan.nMatch} matched to HQ clients · ${plan.nNew} new</td></tr>
+      </tbody></table></div>
+      ${bad.length ? `<p style="color:var(--bad);margin:10px 0 4px"><b>Fix these in the file, then choose it again:</b></p><ul class="small" style="margin:0">${bad.map(x => `<li>${esc(x.msg)}</li>`).join('')}</ul>` : ''}
+      ${warn.length ? `<details style="margin-top:10px"><summary class="small">${warn.length} note${warn.length === 1 ? '' : 's'} about the file</summary><ul class="small" style="margin:6px 0 0">${warn.map(x => `<li>${esc(x.msg)}</li>`).join('')}</ul></details>` : ''}
+      ${plan.over.length ? `<p class="small" style="color:var(--bad)">After this import HQ would have more than 1000 ${plan.over.join(' and ')}. The app only loads the first 1000, so some would go missing. Don't import until that's sorted out.</p>` : ''}</section>`);
+    const all = sortedClients().filter(([, c]) => c.importBatch !== IMP_BATCH);
+    const opts = (i) => { const s = P.sc[i]; const cur = P.choice[i]; const sug = new Set(s.sug);
+      return `<select class="inp" data-impc="${i}" aria-label="HQ client for ${esc(s.name)}"><option value="new" ${cur === 'new' ? 'selected' : ''}>➕ New client</option>${s.sug.length ? `<optgroup label="Suggested">${s.sug.map(id => `<option value="${id}" ${cur === id ? 'selected' : ''}>${esc(clientLabel(S.clients[id] || {}))}</option>`).join('')}</optgroup>` : ''}<optgroup label="All HQ clients">${all.filter(([id]) => !sug.has(id)).map(([id, c]) => `<option value="${id}" ${cur === id ? 'selected' : ''}>${esc(clientLabel(c))}</option>`).join('')}</optgroup></select>`; };
+    const what = i => { const l = P.lawns.filter(x => x.sc === i), j = P.jobs.filter(x => x.sc === i).length, q = P.quotes.filter(x => x.sc === i).length; return [l.length ? `lawn: ${l.reduce((a, x) => a + x.mows, 0)} mows, ${money0(l.reduce((a, x) => a + x.rev, 0) / 100)}` : '', j ? `${j} job${j === 1 ? '' : 's'}` : '', q ? `${q} quote${q === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ') || 'no lawns, jobs or quotes'; };
+    const row = i => { const s = P.sc[i]; const st = P.choice[i] === 'new' ? '<span class="pill">New</span>' : P.why[i] === 'check' ? '<span class="pill warn">Check</span>' : '<span class="pill green">Matched</span>';
+      return `<tr><td>${st}</td><td><b>${esc(s.name)}</b><div class="muted small">${esc(s.address || 'No address')}${s.phone ? ' · ' + esc(s.phone) : ''}</div><div class="muted small">${esc(what(i))}</div>${s.reason && P.why[i] === 'check' ? `<div class="small" style="color:var(--warn)">${esc(s.reason)}</div>` : ''}</td><td style="min-width:200px">${opts(i)}</td></tr>`; };
+    const idx = P.sc.map((s, i) => i);
+    const grp = (title, list, open) => list.length ? `<details ${open ? 'open' : ''} style="margin-top:10px"><summary><b>${title}</b> <span class="muted">(${list.length})</span></summary><div class="tbl-wrap"><table><tbody>${list.map(row).join('')}</tbody></table></div></details>` : '';
+    const isCheck = i => P.why[i] === 'check', isNew = i => P.why[i] === 'new';
+    out.push(`<section class="panel"><h3>4. Review the client matches</h3><p class="small muted" style="margin:0">Matched clients keep their current price, plan and day. Only an empty phone or address is filled in. New clients are added with no regular plan, so they don't show up as due on the Lawns tab. Their 2025 plan and price are kept with the 2025 totals.</p>
+      ${grp('Check these', idx.filter(isCheck), true)}${grp('New clients', idx.filter(isNew), true)}${grp('Matched', idx.filter(i => P.why[i] === 'match'), false)}</section>`);
+    const can = !t.total && IMP.backedUp && !bad.length && !plan.over.length && (allOk || IMP.anyway) && !IMP.busy;
+    out.push(`<section class="panel"><h3>5. Import</h3>
+      ${!allOk ? `<label class="small" style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><input type="checkbox" data-imp-anyway ${IMP.anyway ? 'checked' : ''}> The totals don't match what I expected. Import anyway.</label>` : ''}
+      <button class="btn primary" data-imp="run" ${can ? '' : 'disabled'}>Import</button>
+      <p class="small muted" style="margin:8px 0 0">${t.total ? 'Already imported. Undo it above first to run it again.' : !IMP.backedUp ? 'Download the backup in step 1 first.' : bad.length ? 'Fix the problems above first.' : plan.over.length ? 'Too many records for the app to load.' : !allOk && !IMP.anyway ? 'The totals need to match, or tick the box.' : `Adds ${plan.nNew} clients, ${P.jobs.length} jobs, ${P.exps.length} expenses and ${P.quotes.length} quotes, and 2025 lawn totals. Every record is tagged so Undo import can remove it.`}</p></section>`);
+    return out.join('');
+  }
+};
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-imp]'); if (!b || S.view !== 'import2025') return;
+  const act = b.dataset.imp;
+  if (S.readOnly && act !== 'backup') { toast('This view can read the data but not edit it.', true); return; }
+  if (act === 'backup') {
+    const dl = await claude.use('downloads'); if (!dl) { toast('Downloads are not available in this view.', true); return; }
+    try { await dl.save({ filename: `B&B CO. HQ backup before 2025 import ${today()}.json`, data: JSON.stringify(fullBackup()) }); IMP.backedUp = true; const s = $('#impBk'); if (s) s.textContent = '✓ Backup downloaded'; renderBody(); }
+    catch (er) { toast('The backup didn\'t download. Try again.', true); }
+  }
+  else if (act === 'run') impRun();
+  else if (act === 'undo') { IMP.undoAsk = true; renderBody(); }
+  else if (act === 'undoNo') { IMP.undoAsk = false; renderBody(); }
+  else if (act === 'undoYes') impUndo();
+});
+document.addEventListener('change', async e => {
+  if (S.view !== 'import2025') return;
+  const el = e.target;
+  if (el.dataset.impc != null && IMP.p) { IMP.p.choice[Number(el.dataset.impc)] = el.value; renderBody(); return; }
+  if (el.matches('[data-imp-anyway]')) { IMP.anyway = el.checked; renderBody(); return; }
+  if (el.id === 'impFile') {
+    const f = el.files && el.files[0]; IMP.p = null; IMP.err = ''; IMP.done = ''; IMP.anyway = false; if (!f) { renderBody(); return; }
+    IMP.fileName = f.name; IMP.busy = true; renderBody();
+    try {
+      const XLSX = await impLoadXlsx();
+      const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+      IMP.p = impParse(XLSX, wb);
+    } catch (er) { IMP.err = er && er.message === 'load' ? 'The spreadsheet reader didn\'t load. Check your internet connection and choose the file again.' : 'That file couldn\'t be read. Make sure it\'s the .xlsx file.'; }
+    IMP.busy = false; renderBody();
+  }
+});
 
 // ---------- events ----------
 document.addEventListener('click', async e => {

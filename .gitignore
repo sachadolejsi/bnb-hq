@@ -1,0 +1,5 @@
+# Never commit spreadsheets or backups: they hold client data and this repo is public.
+*.xlsx
+*.xls
+*.csv
+*backup*.json
