@@ -16,7 +16,8 @@ Business app for B&B CO., a lawn and property services business in Toronto. The 
 - Libraries come from CDNs: jsPDF from cdnjs (invoice and quote PDFs), Firebase 10.12.2 from gstatic, Google Fonts.
 
 ## Data model (Firestore, under `businesses/bnb/`)
-- `clients/{id}`: name, address, phone, email, frequency (weekly | biweekly | monthly | oncall | none), mowPrice, frontPrice, mowMinutes, pay (each | monthend | plan), bwGroup (A | B), route, active, notes, nextPrice, importedMows, importedMowRevenue, day, exceptions (see Schedule below)
+- `clients/{id}`: name, address, phone, email, frequency (weekly | biweekly | monthly | oncall | none), mowPrice, frontPrice, mowMinutes, pay (each | monthend | plan), bwGroup (A | B), route, active, notes, nextPrice, importedMows, importedMowRevenue, day, exceptions (see Schedule below), history (see below)
+- `clients.history`: past-season lawn totals that have no dates, e.g. `{"2025": {mows, revenue, frequency, mowPrice, frontPrice, importBatch}}`. They count only for that year (Overview, client stats, tax summary, the year list), using `histEntries` / `historyByClient` / `historyRevenue`. Not in the monthly chart or CSV exports. Note that `importedMows` / `importedMowRevenue` are **2026** numbers; don't use them for other years.
 - `weeks/{YYYY-MM-DD Monday}`: entries {clientId: {amount, paid, date, name, address, front, invoiceId}}, carry [ids], moved [ids]. One doc per week holds all mows.
 - `jobs/{id}`: date (date completed; empty = not done yet), clientId, clientName, address, service, amount, hours, paid, kind (project | sub | mow-import), invoiceId, notes, scheduledDate, startTime, durationHours, assignedCrew (see Schedule below)
 - `quotes/{id}` and `invoices/{id}`: number (Q-0001 / INV-0001), date, due or validDays, clientId, clientName, address, items [{desc, qty, rate}], taxRate, status, notes, campaign, refs (invoices: the mows and jobs they cover)
@@ -37,6 +38,12 @@ Helpers live in the `// ---------- SCHEDULE (data layer) ----------` section of 
 - **Everything at once.** `scheduleBetween(from, to)` returns lawn visits plus jobs with a `scheduledDate`.
 - **Schedule tab** (`// ---------- SCHEDULE (view) ----------`): a calendar-style week built on `scheduleBetween`. Timed jobs sit in an hour grid. Untimed jobs, and one "Lawn mowing" bar per mowing day, sit in an all-day row. At 960px and below it becomes a list by day. Tapping a job opens `jobInfoDialog` (details, with Edit). Tapping "Lawn mowing" opens `lawnDayDialog` (that day's lawns). From there, **→** on a lawn or **Push all to next day** (`pushLawns`) saves a move on each client that isn't mowed yet (`exceptions: { date: regular date, to: next day }`). Pushing an already moved visit just moves its `to` on, and an in-dialog Undo restores the clients. This is the only part of the Schedule that writes data. Tapping an empty slot or "+ Schedule a job" opens the job form as not done, with the date and time filled in. Day hours are job `durationHours` plus lawn `mowMinutes`, and a day over `SCHED_FULL_HOURS` (8) is flagged. Apart from those pushes, the view writes nothing. On phones it's in the More menu.
 - **Not merged yet.** The older per-week tools (`weekplans` days from "Plan days", and `weeks.moved` / `carry` from rain moves) don't read or write the new fields yet, and `lawnOccurrences` ignores them. The schedule screens are where they should be brought together.
+
+## Import 2025 (temporary)
+- Settings → Import 2025 (`// ---------- IMPORT 2025 (temporary) ----------` in `index.html`) reads the owner's cleaned 2025 .xlsx in the browser with SheetJS 0.20.3 from cdn.sheetjs.com (loaded only on that screen, pinned with an SRI hash).
+- Everything it creates is tagged `importBatch: "2025-sheet"` (and `history.2025.importBatch`), and "Undo import" removes exactly those. It refuses to run twice.
+- To remove it: delete that section and the "Import 2025" panel in `VIEWS.settings`. Keep `client.history` and the code that reports it.
+- Never commit the spreadsheet or a backup. `.gitignore` blocks `*.xlsx`, `*.xls`, `*.csv` and `*backup*.json`.
 
 ## Security
 - Firestore rules live in the Firebase console, not in this repo. Only members listed in `businesses/bnb.members` can read or write. Never weaken rules, and never put client data in this repo. It's **public**.
